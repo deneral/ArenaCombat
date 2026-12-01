@@ -4,8 +4,8 @@
  * Pure DOM; reads/writes the Profile, tells Game which enemy to fight.
  */
 import {
-  ELEMENTS, ELEMENT_ORDER, ENEMIES, GEAR, PARTS, PART_ORDER, SKILLS, SKILL_ORDER, SLOTS, STAT_LABELS, gearById, gearForSlot,
-  type GearDef, type GearStats, type PartId, type SlotId,
+  ELEMENTS, ELEMENT_ORDER, ENEMIES, GEAR, PARTS, PART_ORDER, SKILLS, SKILL_ORDER, SLOTS, gearById, gearForSlot,
+  type AilmentType, type ElementType, type GearDef, type PartId, type SlotId,
 } from './data';
 import type { Drop, Profile } from './profile';
 
@@ -111,22 +111,29 @@ export class Hub {
       : `<div class="hub-banner lose"><b>DEFEATED</b> — ${r.enemyName} won this round. No spoils.<button data-act="dismiss">×</button></div>`;
   }
 
-  private statsHtml(stats: Partial<GearStats>): string {
-    return STAT_LABELS.filter((s) => (stats[s.key] ?? 0) > 0)
-      .map((s) => `<span class="hub-stat ${s.key}">${s.label} <b>${s.fmt(stats[s.key] ?? 0)}</b></span>`)
-      .join('');
+  private elementChip(type: ElementType, value: number): string {
+    const el = ELEMENTS[type];
+    return `<span class="hub-stat elem" style="color:${el.color};border-color:${el.color}">${el.name} <b>${value}</b></span>`;
   }
 
-  /** Stats + element + skills of one piece of gear. */
+  private statusChip(type: AilmentType, value: number): string {
+    const label = type === 'poison' ? 'Poison' : type === 'paralysis' ? 'Paralysis' : 'Stagger';
+    return `<span class="hub-stat ${type}">${label} <b>${value}</b></span>`;
+  }
+
+  /** Weapon: raw damage + (element OR status). Armor / trinket: skills only. */
   private gearTagsHtml(g: GearDef): string {
-    let h = this.statsHtml(g.stats);
-    if (g.element) {
-      const el = ELEMENTS[g.element.type];
-      h += `<span class="hub-stat elem" style="color:${el.color};border-color:${el.color}">${el.name} <b>${g.element.value}</b></span>`;
+    let h = '';
+    if (g.slot === 'weapon') {
+      h += `<span class="hub-stat damage">Damage <b>${g.damage ?? 0}</b></span>`;
+      if (g.element) h += this.elementChip(g.element.type, g.element.value);
+      if (g.status) h += this.statusChip(g.status.type, g.status.value);
+      if (!g.element && !g.status) h += '<span class="hub-dim">plain</span>';
+      return h;
     }
     for (const id of SKILL_ORDER) {
       const pts = g.skills?.[id] ?? 0;
-      if (pts > 0) h += `<span class="hub-stat skill">${SKILLS[id].name} <b>+${pts}</b></span>`;
+      if (pts > 0) h += `<span class="hub-stat skill" title="${SKILLS[id].effect(pts)}">${SKILLS[id].name} <b>+${pts}</b></span>`;
     }
     return h;
   }
@@ -211,7 +218,11 @@ export class Hub {
       </div>`;
     }).join('');
     const total = this.profile.loadout();
-    const el = total.element ? `<span class="hub-stat elem" style="color:${ELEMENTS[total.element.type].color};border-color:${ELEMENTS[total.element.type].color}">${ELEMENTS[total.element.type].name} <b>${total.element.value}</b></span>` : '';
+    const weaponTags = [
+      `<span class="hub-stat damage">Damage <b>${total.damage}</b></span>`,
+      total.element ? this.elementChip(total.element.type, total.element.value) : '',
+      total.status ? this.statusChip(total.status.type, total.status.value) : '',
+    ].join('');
     const skills = SKILL_ORDER.map((id) => {
       const pts = total.skillPoints[id];
       if (pts <= 0) return '';
@@ -220,8 +231,8 @@ export class Hub {
       return `<div class="hub-skill"><b>${SKILLS[id].name} Lv ${lvl}</b> — ${SKILLS[id].effect(lvl)}${over}</div>`;
     }).join('');
     return `<h2>Equipment</h2>
-      <div class="hub-total"><span class="hub-dim">TOTAL</span> ${this.statsHtml(total)}${el}${this.statsHtml(total) || el ? '' : '<span class="hub-dim">nothing</span>'}</div>
-      ${skills ? `<div class="hub-skills"><span class="hub-dim">SKILLS</span>${skills}</div>` : ''}
+      <div class="hub-total"><span class="hub-dim">WEAPON</span> ${weaponTags}</div>
+      <div class="hub-skills"><span class="hub-dim">ACTIVE SKILLS</span>${skills || '<div class="hub-dim">none — equip armor or trinkets</div>'}</div>
       <div class="hub-list">${rows}</div>`;
   }
 

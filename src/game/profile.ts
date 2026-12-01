@@ -2,7 +2,7 @@
  * Player profile: monster parts, owned gear, equipped gear, victories.
  * Persisted to localStorage (guarded — private mode / SSR safe).
  */
-import { ATTACK_UP_PER_POINT, GEAR, PARTS, SKILLS, SKILL_ORDER, SLOTS, ZERO_STATS, enemyById, gearById, type DropDef, type ElementType, type GearDef, type GearStats, type PartId, type SkillId, type SlotId } from './data';
+import { GEAR, NEUTRAL_MODS, PARTS, SKILLS, SKILL_ORDER, SLOTS, enemyById, gearById, type AilmentType, type DropDef, type ElementType, type GearDef, type PartId, type SkillId, type SkillMods, type SlotId } from './data';
 
 const KEY = 'arena-combat-profile-v1';
 const STARTER_WEAPON = 'iron_blade';
@@ -16,14 +16,19 @@ interface SaveData {
 
 export interface Drop { part: PartId; amount: number }
 
-export interface Loadout extends GearStats {
+export interface Loadout {
+  /** Weapon raw damage. */
+  damage: number;
+  /** Weapon element (mutually exclusive with status). */
   element: { type: ElementType; value: number } | null;
+  /** Weapon ailment buildup per hit (mutually exclusive with element). */
+  status: { type: AilmentType; value: number } | null;
   /** Raw skill points summed over all gear (can exceed the cap). */
   skillPoints: Record<SkillId, number>;
-  /** Skill level actually applied (capped at the skill's max). */
+  /** Skill level actually applied (capped at each skill's max). */
   skillLevels: Record<SkillId, number>;
-  /** Physical damage multiplier from skills (Attack Up). */
-  attackMult: number;
+  /** Aggregated skill effects. */
+  mods: SkillMods;
 }
 
 export class Profile {
@@ -123,20 +128,36 @@ export class Profile {
     return GEAR.filter((g) => g.slot === slot && this.owned.has(g.id));
   }
 
-  /** Summed stats, weapon element and skills of everything equipped. */
+  /** Weapon + skills of everything equipped. */
   loadout(): Loadout {
-    const t: GearStats = { ...ZERO_STATS };
+    let damage = 10;
     let element: Loadout['element'] = null;
-    const skillPoints: Record<SkillId, number> = { attack_up: 0 };
+    let status: Loadout['status'] = null;
+    const skillPoints = {} as Record<SkillId, number>;
+    const skillLevels = {} as Record<SkillId, number>;
+    for (const id of SKILL_ORDER) skillPoints[id] = 0;
+
     for (const s of SLOTS) {
       const g = this.equipped[s.id] ? gearById(this.equipped[s.id]!) : undefined;
       if (!g) continue;
-      for (const k of Object.keys(g.stats) as (keyof GearStats)[]) t[k] += g.stats[k] ?? 0;
-      if (g.element && s.id === 'weapon') element = { ...g.element };
-      for (const id of SKILL_ORDER) skillPoints[id] += g.skills?.[id] ?? 0;
+      if (s.id === 'weapon') {
+        damage = g.damage ?? damage;
+        element = g.element ? { ...g.element } : null;
+        status = g.status ? { ...g.status } : null;
+      } else {
+        for (const id of SKILL_ORDER) skillPoints[id] += g.skills?.[id] ?? 0;
+      }
     }
-    t.defense = Math.min(0.6, t.defense);
-    const skillLevels: Record<SkillId, number> = { attack_up: Math.min(SKILLS.attack_up.max, skillPoints.attack_up) };
-    return { ...t, element, skillPoints, skillLevels, attackMult: 1 + skillLevels.attack_up * ATTACK_UP_PER_POINT };
+
+    const mods: SkillMods = { ...NEUTRAL_MODS };
+    for (const id of SKILL_ORDER) {
+      const lvl = Math.min(SKILLS[id].max, skillPoints[id]);
+      skillLevels[id] = lvl;
+      if (lvl <= 0) continue;
+      const m = SKILLS[id].mods(lvl);
+      for (const k of Object.keys(m) as (keyof SkillMods)[]) mods[k] += m[k] ?? 0;
+    }
+    mods.defense = Math.min(0.6, mods.defense);
+    return { damage, element, status, skillPoints, skillLevels, mods };
   }
 }

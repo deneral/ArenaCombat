@@ -69,6 +69,7 @@ export class Enemy {
   poisonActive = false;
   poisonRemaining = 0;
   private poisonTick = 0;
+  private poisonDmgMult = 1;
 
   get staggerValue(): number {
     return this.buildups.stagger;
@@ -581,7 +582,7 @@ export class Enemy {
    * Adds ailment buildup. Returns the ailments that TRIGGERED this call.
    * Buildup is ignored while the enemy is staggered or paralyzed.
    */
-  applyAilments(a: Partial<Ailments>): AilmentType[] {
+  applyAilments(a: Partial<Ailments>, poisonDmgMult = 1): AilmentType[] {
     const fired: AilmentType[] = [];
     if (this.dead) return fired;
     this.lastHitAt = this.simNow();
@@ -595,6 +596,7 @@ export class Enemy {
       this.buildups[t] = 0;
       if (t === 'poison') {
         this.poisonActive = true;
+        this.poisonDmgMult = poisonDmgMult;
         this.poisonRemaining = CONFIG.ailments.poison.duration;
         this.poisonTick = 0;
         fired.push('poison');
@@ -637,7 +639,7 @@ export class Enemy {
     this.poisonTick += dt;
     while (this.poisonTick >= P.tickEvery && !this.dead) {
       this.poisonTick -= P.tickEvery;
-      this.takeDamage(P.tickDamage);
+      this.takeDamage(P.tickDamage * this.poisonDmgMult);
     }
     if (this.poisonRemaining <= 0 || this.dead) {
       this.poisonActive = false;

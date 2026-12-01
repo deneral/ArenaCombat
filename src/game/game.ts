@@ -291,14 +291,14 @@ export class Game {
         const staggered = this.enemy.state === 'staggered';
         const L = this.profile.loadout();
 
-        // physical (boosted by Attack Up) + elemental (scaled by the enemy's weakness)
-        const phys = Math.max(1, L.damage) * L.attackMult;
+        // weapon raw damage (Attack Up) + element damage (enemy weakness x Elemental Attack)
+        const phys = Math.max(1, L.damage) * L.mods.attackMult;
         const elemMult = L.element ? this.enemy.def.elemMult[L.element.type] : 0;
-        const elem = L.element ? L.element.value * elemMult : 0;
+        const elem = L.element ? L.element.value * elemMult * L.mods.elementMult : 0;
         let dmg = (phys + elem) * CONFIG.tuning.playerDamageMult;
         let ailMult = 1;
         if (countered) {
-          dmg *= CONFIG.perfectDodge.counterDamageMult;
+          dmg *= CONFIG.perfectDodge.counterDamageMult + L.mods.counterDmg;
           ailMult = CONFIG.perfectDodge.counterStaggerMult;
           this.counterT = 0; // single enhanced attack
           this.player.setCounterGlow(false);
@@ -307,11 +307,13 @@ export class Game {
         if (staggered) dmg *= CONFIG.ailments.stagger.damageTakenMultiplier;
 
         this.enemy.takeDamage(dmg);
-        const fired = this.enemy.dead ? [] : this.enemy.applyAilments({
-          poison: L.poison * ailMult,
-          paralysis: L.paralysis * ailMult,
-          stagger: L.stagger * ailMult,
-        });
+        // status weapons: buildup of ONE ailment per hit (scaled by the matching skill)
+        const st = L.status;
+        const buildMult = !st ? 1 : st.type === 'poison' ? L.mods.poisonBuild : st.type === 'paralysis' ? L.mods.paralysisBuild : L.mods.staggerBuild;
+        const fired = this.enemy.dead || !st ? [] : this.enemy.applyAilments(
+          { [st.type]: st.value * buildMult * ailMult },
+          L.mods.poisonDmg
+        );
 
         // feedback
         const contact = new THREE.Vector3(
@@ -379,7 +381,7 @@ export class Game {
       // ---- PLAYER HIT ----
       this.enemy.attackResolved = true;
       const def = this.enemy.attackDef!;
-      const dmg = def.damage * CONFIG.tuning.enemyDamageMult * this.enemy.def.damageMult * (1 - this.profile.loadout().defense);
+      const dmg = def.damage * CONFIG.tuning.enemyDamageMult * this.enemy.def.damageMult * (1 - this.profile.loadout().mods.defense);
       this.player.takeDamage(dmg);
       this.audio.hurt();
       this.hud.damageVignette();
@@ -592,7 +594,7 @@ export class Game {
   resetRound(next: boolean): void {
     if (next) this.round++;
     const L = this.profile.loadout();
-    this.player.applyGear(L.hp, L.iframes);
+    this.player.applyGear(L.mods.hp, L.mods.iframes);
     this.roundState = 'fighting';
     this.restartT = 0;
     this.counterT = 0;

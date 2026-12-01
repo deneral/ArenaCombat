@@ -16,29 +16,102 @@ export const ELEMENTS: Record<ElementType, { name: string; color: string; hex: n
 export const ELEMENT_ORDER: ElementType[] = ['fire', 'water', 'thunder'];
 
 // ---------------------------------------------------------------- skills (Monster Hunter style)
+// Armor and trinkets carry ONLY skills (1-3 per piece). Points from all gear add up per skill,
+// capped at the skill's max level. Weapons never carry skills.
 
-export type SkillId = 'attack_up';
+export type SkillId =
+  | 'attack_up' | 'element_up'
+  | 'poison_up' | 'paralysis_up' | 'stagger_up' | 'toxin_dmg'
+  | 'evade_extender' | 'health_boost' | 'defense_up' | 'counter_boost';
+
+/** Aggregated numeric effects of all active skills. */
+export interface SkillMods {
+  attackMult: number; // physical damage multiplier
+  elementMult: number; // element damage multiplier
+  poisonBuild: number; // weapon poison buildup multiplier
+  paralysisBuild: number; // weapon paralysis buildup multiplier
+  staggerBuild: number; // weapon stagger buildup multiplier
+  poisonDmg: number; // poison tick damage multiplier
+  iframes: number; // extra dodge i-frame seconds
+  hp: number; // extra max HP
+  defense: number; // fraction of damage ignored
+  counterDmg: number; // extra counterattack damage multiplier
+}
+
+export const NEUTRAL_MODS: SkillMods = {
+  attackMult: 1, elementMult: 1, poisonBuild: 1, paralysisBuild: 1, staggerBuild: 1,
+  poisonDmg: 1, iframes: 0, hp: 0, defense: 0, counterDmg: 0,
+};
 
 export interface SkillDef {
   id: SkillId;
   name: string;
-  max: number; // max points that count
-  /** Effect text for a given level (1..max). */
+  max: number;
+  desc: string; // short explanation
+  /** Effect text for a level (1..max). */
   effect: (level: number) => string;
+  /** Numeric contribution at a level (added to NEUTRAL_MODS). */
+  mods: (level: number) => Partial<SkillMods>;
 }
 
-/** Attack Up: +4% physical damage per point (max +20% at 5). */
-export const ATTACK_UP_PER_POINT = 0.04;
+const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 export const SKILLS: Record<SkillId, SkillDef> = {
   attack_up: {
-    id: 'attack_up',
-    name: 'Attack Up',
-    max: 5,
-    effect: (l) => `+${Math.round(l * ATTACK_UP_PER_POINT * 100)}% physical damage`,
+    id: 'attack_up', name: 'Attack Up', max: 5, desc: 'Raw weapon damage.',
+    effect: (l) => `+${pct(l * 0.04)} physical damage`,
+    mods: (l) => ({ attackMult: l * 0.04 }),
+  },
+  element_up: {
+    id: 'element_up', name: 'Elemental Attack', max: 5, desc: 'Fire / Water / Thunder weapons.',
+    effect: (l) => `+${pct(l * 0.06)} element damage`,
+    mods: (l) => ({ elementMult: l * 0.06 }),
+  },
+  poison_up: {
+    id: 'poison_up', name: 'Poison Attack', max: 5, desc: 'Poison weapons.',
+    effect: (l) => `+${pct(l * 0.1)} poison buildup`,
+    mods: (l) => ({ poisonBuild: l * 0.1 }),
+  },
+  paralysis_up: {
+    id: 'paralysis_up', name: 'Paralysis Attack', max: 5, desc: 'Paralysis weapons.',
+    effect: (l) => `+${pct(l * 0.1)} paralysis buildup`,
+    mods: (l) => ({ paralysisBuild: l * 0.1 }),
+  },
+  stagger_up: {
+    id: 'stagger_up', name: 'Stagger Attack', max: 5, desc: 'Stagger weapons.',
+    effect: (l) => `+${pct(l * 0.1)} stagger buildup`,
+    mods: (l) => ({ staggerBuild: l * 0.1 }),
+  },
+  toxin_dmg: {
+    id: 'toxin_dmg', name: 'Toxic Blow', max: 5, desc: 'Hurts more while poisoned.',
+    effect: (l) => `+${pct(l * 0.15)} poison damage`,
+    mods: (l) => ({ poisonDmg: l * 0.15 }),
+  },
+  evade_extender: {
+    id: 'evade_extender', name: 'Evade Extender', max: 5, desc: 'Longer dodge invulnerability.',
+    effect: (l) => `+${(l * 0.012).toFixed(3)}s dodge i-frames`,
+    mods: (l) => ({ iframes: l * 0.012 }),
+  },
+  health_boost: {
+    id: 'health_boost', name: 'Health Boost', max: 5, desc: 'More max HP.',
+    effect: (l) => `+${l * 8} max HP`,
+    mods: (l) => ({ hp: l * 8 }),
+  },
+  defense_up: {
+    id: 'defense_up', name: 'Defense Up', max: 5, desc: 'Take less damage.',
+    effect: (l) => `-${pct(l * 0.02)} damage taken`,
+    mods: (l) => ({ defense: l * 0.02 }),
+  },
+  counter_boost: {
+    id: 'counter_boost', name: 'Counter Boost', max: 5, desc: 'Stronger counter after a perfect dodge.',
+    effect: (l) => `+${pct(l * 0.1)} counter damage`,
+    mods: (l) => ({ counterDmg: l * 0.1 }),
   },
 };
-export const SKILL_ORDER: SkillId[] = ['attack_up'];
+export const SKILL_ORDER: SkillId[] = [
+  'attack_up', 'element_up', 'poison_up', 'paralysis_up', 'stagger_up', 'toxin_dmg',
+  'evade_extender', 'health_boost', 'defense_up', 'counter_boost',
+];
 
 export type PartId =
   | 'sentinel_plate' | 'sentinel_core'
@@ -137,52 +210,79 @@ export const SLOTS: { id: SlotId; label: string }[] = [
   { id: 'trinket', label: 'Trinket' },
 ];
 
-export interface GearStats {
-  damage: number; // weapon base damage / bonus damage
-  hp: number;
-  defense: number; // fraction of damage ignored (0..1)
-  poison: number; // ailment buildup per hit
-  paralysis: number;
-  stagger: number;
-  iframes: number; // extra dodge i-frame seconds
-}
-
-export const ZERO_STATS: GearStats = { damage: 0, hp: 0, defense: 0, poison: 0, paralysis: 0, stagger: 0, iframes: 0 };
+export type SkillPoints = Partial<Record<SkillId, number>>;
 
 export interface GearDef {
   id: string;
   slot: SlotId;
   name: string;
   desc: string;
-  stats: Partial<GearStats>;
-  /** Weapons only: elemental damage added per hit (scaled by the enemy's weakness). */
+  /** WEAPONS ONLY: plain raw damage. */
+  damage?: number;
+  /** WEAPONS ONLY: elemental damage per hit (scaled by enemy weakness)... */
   element?: { type: ElementType; value: number };
-  /** Skill points granted (weapons and/or armor). Points from all gear add up. */
-  skills?: Partial<Record<SkillId, number>>;
+  /** ...OR an ailment buildup value per hit. A weapon never has both. */
+  status?: { type: AilmentType; value: number };
+  /** ARMOR / TRINKETS ONLY: 1-3 skills (points add up across all gear). */
+  skills?: SkillPoints;
   cost: Partial<Record<PartId, number>>; // empty = starter (free, owned from the start)
 }
 
-const armorSlots: { slot: SlotId; label: string; w: number; atk: number }[] = [
-  { slot: 'helm', label: 'Helm', w: 0.8, atk: 1 },
-  { slot: 'shoulders', label: 'Pauldrons', w: 0.8, atk: 1 },
-  { slot: 'chest', label: 'Cuirass', w: 1.4, atk: 2 },
-  { slot: 'legs', label: 'Greaves', w: 1.0, atk: 1 },
-  { slot: 'boots', label: 'Boots', w: 0.6, atk: 0 },
-  { slot: 'arms', label: 'Bracers', w: 0.7, atk: 1 },
+type SetPiece = { slot: SlotId; label: string; w: number };
+const armorSlots: SetPiece[] = [
+  { slot: 'helm', label: 'Helm', w: 0.8 },
+  { slot: 'shoulders', label: 'Pauldrons', w: 0.8 },
+  { slot: 'chest', label: 'Cuirass', w: 1.4 },
+  { slot: 'legs', label: 'Greaves', w: 1.0 },
+  { slot: 'boots', label: 'Boots', w: 0.6 },
+  { slot: 'arms', label: 'Bracers', w: 0.7 },
 ];
 
-const armorSets = [
+interface ArmorSet {
+  key: string;
+  name: string;
+  common: PartId;
+  rare: PartId;
+  desc: string;
+  skills: Record<string, SkillPoints>; // per slot, 1-3 skills each
+}
+
+const armorSets: ArmorSet[] = [
   {
-    key: 'sentinel', name: 'Sentinel', common: 'sentinel_plate' as PartId, rare: 'sentinel_core' as PartId,
-    desc: 'Balanced plating.', stats: (w: number): Partial<GearStats> => ({ hp: Math.round(6 * w), defense: +(0.02 * w).toFixed(3) }),
+    key: 'sentinel', name: 'Sentinel', common: 'sentinel_plate', rare: 'sentinel_core',
+    desc: 'Control and guard: paralysis, defense, mobility.',
+    skills: {
+      helm: { paralysis_up: 1, defense_up: 1 },
+      shoulders: { defense_up: 1, health_boost: 1 },
+      chest: { paralysis_up: 2, defense_up: 1, health_boost: 1 },
+      legs: { defense_up: 1, evade_extender: 1 },
+      boots: { evade_extender: 1 },
+      arms: { paralysis_up: 1, attack_up: 1 },
+    },
   },
   {
-    key: 'berserker', name: 'Berserker', common: 'berserker_hide' as PartId, rare: 'berserker_fang' as PartId,
-    desc: 'Light and vicious. Trades defense for Attack Up.', stats: (w: number): Partial<GearStats> => ({ hp: Math.round(2 * w) }),
+    key: 'berserker', name: 'Berserker', common: 'berserker_hide', rare: 'berserker_fang',
+    desc: 'Offense: raw damage, poison, element.',
+    skills: {
+      helm: { attack_up: 1, poison_up: 1 },
+      shoulders: { attack_up: 1, element_up: 1 },
+      chest: { attack_up: 2, poison_up: 1, toxin_dmg: 1 },
+      legs: { element_up: 1, evade_extender: 1 },
+      boots: { evade_extender: 1, attack_up: 1 },
+      arms: { poison_up: 1, toxin_dmg: 1 },
+    },
   },
   {
-    key: 'colossus', name: 'Colossus', common: 'colossus_bone' as PartId, rare: 'colossus_shard' as PartId,
-    desc: 'Heavy and sturdy.', stats: (w: number): Partial<GearStats> => ({ hp: Math.round(10 * w), defense: +(0.03 * w).toFixed(3) }),
+    key: 'colossus', name: 'Colossus', common: 'colossus_bone', rare: 'colossus_shard',
+    desc: 'Heavy: stagger, health, counters.',
+    skills: {
+      helm: { stagger_up: 1, health_boost: 1 },
+      shoulders: { health_boost: 1, defense_up: 1 },
+      chest: { stagger_up: 2, health_boost: 2, defense_up: 1 },
+      legs: { stagger_up: 1, counter_boost: 1 },
+      boots: { health_boost: 1 },
+      arms: { stagger_up: 1, counter_boost: 1 },
+    },
   },
 ];
 
@@ -194,50 +294,45 @@ for (const s of armorSlots) {
       slot: s.slot,
       name: `${set.name} ${s.label}`,
       desc: set.desc,
-      stats: set.stats(s.w),
-      skills: set.key === 'berserker' && s.atk > 0 ? { attack_up: s.atk } : undefined,
+      skills: set.skills[s.slot],
       cost: { [set.common]: Math.max(1, Math.round(2 * s.w)), [set.rare]: 1 },
     });
   }
 }
 
 export const GEAR: GearDef[] = [
-  // ---- weapons: damage + ailment values per hit
-  { id: 'iron_blade', slot: 'weapon', name: 'Iron Blade', desc: 'Standard issue. Honest steel.',
-    stats: { damage: 9, stagger: 12 }, cost: {} },
-  { id: 'venom_fang', slot: 'weapon', name: 'Venom Fang', desc: 'Bathed in beast venom. Stacks poison.',
-    stats: { damage: 8, poison: 26, stagger: 6 }, skills: { attack_up: 1 }, cost: { berserker_fang: 2, venom_gland: 3 } },
-  { id: 'storm_sabre', slot: 'weapon', name: 'Storm Sabre', desc: 'Charged with a Sentinel Core. Builds paralysis.',
-    stats: { damage: 8, paralysis: 24, stagger: 6 }, cost: { sentinel_core: 3, sentinel_plate: 2 } },
+  // ---- weapons: plain raw damage + (element OR status)
+  { id: 'iron_blade', slot: 'weapon', name: 'Iron Blade', desc: 'Standard issue. Honest steel, no frills.',
+    damage: 10, cost: {} },
+  { id: 'venom_fang', slot: 'weapon', name: 'Venom Fang', desc: 'Bathed in beast venom.',
+    damage: 9, status: { type: 'poison', value: 30 }, cost: { berserker_fang: 2, venom_gland: 3 } },
+  { id: 'storm_sabre', slot: 'weapon', name: 'Storm Sabre', desc: 'Charged with a Sentinel Core.',
+    damage: 9, status: { type: 'paralysis', value: 28 }, cost: { sentinel_core: 3, sentinel_plate: 2 } },
   { id: 'colossus_maul', slot: 'weapon', name: 'Colossus Maul', desc: 'Crushing weight. Breaks posture.',
-    stats: { damage: 12, stagger: 40 }, cost: { colossus_bone: 4, colossus_shard: 2 } },
-  { id: 'tri_fang', slot: 'weapon', name: 'Tri-Fang', desc: 'A little of everything.',
-    stats: { damage: 10, poison: 14, paralysis: 12, stagger: 14 }, skills: { attack_up: 1 }, cost: { berserker_fang: 2, sentinel_core: 2, colossus_shard: 2 } },
-  // ---- elemental weapons (element damage is added on top of physical, scaled by enemy weakness)
-  { id: 'flame_blade', slot: 'weapon', name: 'Flame Blade', desc: 'Forged in beast fire. Fire damage.',
-    stats: { damage: 9, stagger: 8 }, element: { type: 'fire', value: 12 }, skills: { attack_up: 1 },
-    cost: { berserker_fang: 2, berserker_hide: 2 } },
-  { id: 'tide_saber', slot: 'weapon', name: 'Tide Saber', desc: 'Cold and fluid. Water damage.',
-    stats: { damage: 9, stagger: 8 }, element: { type: 'water', value: 12 }, skills: { attack_up: 1 },
-    cost: { colossus_shard: 2, sentinel_plate: 2 } },
-  { id: 'thunder_edge', slot: 'weapon', name: 'Thunder Edge', desc: 'Crackles on contact. Thunder damage.',
-    stats: { damage: 9, stagger: 8 }, element: { type: 'thunder', value: 12 }, skills: { attack_up: 1 },
-    cost: { sentinel_core: 2, sentinel_plate: 2 } },
-  // ---- armor
+    damage: 13, status: { type: 'stagger', value: 40 }, cost: { colossus_bone: 4, colossus_shard: 2 } },
+  { id: 'flame_blade', slot: 'weapon', name: 'Flame Blade', desc: 'Forged in beast fire.',
+    damage: 10, element: { type: 'fire', value: 14 }, cost: { berserker_fang: 2, berserker_hide: 2 } },
+  { id: 'tide_saber', slot: 'weapon', name: 'Tide Saber', desc: 'Cold and fluid.',
+    damage: 10, element: { type: 'water', value: 14 }, cost: { colossus_shard: 2, sentinel_plate: 2 } },
+  { id: 'thunder_edge', slot: 'weapon', name: 'Thunder Edge', desc: 'Crackles on contact.',
+    damage: 10, element: { type: 'thunder', value: 14 }, cost: { sentinel_core: 2, sentinel_plate: 2 } },
+  // ---- armor (skills only)
   ...armor,
-  // ---- trinkets
-  { id: 'venom_charm', slot: 'trinket', name: 'Venom Charm', desc: '+8 poison buildup per hit.',
-    stats: { poison: 8 }, cost: { venom_gland: 2 } },
-  { id: 'static_charm', slot: 'trinket', name: 'Static Charm', desc: '+8 paralysis buildup per hit.',
-    stats: { paralysis: 8 }, cost: { sentinel_core: 2 } },
-  { id: 'titan_charm', slot: 'trinket', name: 'Titan Charm', desc: '+10 stagger buildup per hit.',
-    stats: { stagger: 10 }, cost: { colossus_bone: 3 } },
-  { id: 'phantom_charm', slot: 'trinket', name: 'Phantom Charm', desc: 'Dodge i-frames last 0.05s longer.',
-    stats: { iframes: 0.05 }, cost: { berserker_fang: 2, colossus_shard: 1 } },
-  { id: 'power_charm', slot: 'trinket', name: 'Power Charm', desc: 'Attack Up +2.',
-    stats: {}, skills: { attack_up: 2 }, cost: { sentinel_plate: 2, berserker_fang: 1 } },
-  { id: 'vital_charm', slot: 'trinket', name: 'Vital Charm', desc: '+25 max HP.',
-    stats: { hp: 25 }, cost: { berserker_hide: 3 } },
+  // ---- trinkets (skills only)
+  { id: 'power_charm', slot: 'trinket', name: 'Power Charm', desc: 'Raw power.',
+    skills: { attack_up: 2 }, cost: { sentinel_plate: 2, berserker_fang: 1 } },
+  { id: 'elemental_charm', slot: 'trinket', name: 'Elemental Charm', desc: 'Sharpens elemental weapons.',
+    skills: { element_up: 2, attack_up: 1 }, cost: { sentinel_core: 1, berserker_fang: 1, colossus_shard: 1 } },
+  { id: 'venom_charm', slot: 'trinket', name: 'Venom Charm', desc: 'For poison builds.',
+    skills: { poison_up: 2, toxin_dmg: 1 }, cost: { venom_gland: 2 } },
+  { id: 'static_charm', slot: 'trinket', name: 'Static Charm', desc: 'For paralysis builds.',
+    skills: { paralysis_up: 2 }, cost: { sentinel_core: 2 } },
+  { id: 'titan_charm', slot: 'trinket', name: 'Titan Charm', desc: 'For stagger builds.',
+    skills: { stagger_up: 2, counter_boost: 1 }, cost: { colossus_bone: 3 } },
+  { id: 'phantom_charm', slot: 'trinket', name: 'Phantom Charm', desc: 'Dodge masters.',
+    skills: { evade_extender: 2, counter_boost: 1 }, cost: { berserker_fang: 2, colossus_shard: 1 } },
+  { id: 'vital_charm', slot: 'trinket', name: 'Vital Charm', desc: 'Tough as nails.',
+    skills: { health_boost: 2, defense_up: 1 }, cost: { berserker_hide: 3 } },
 ];
 
 export function gearById(id: string): GearDef | undefined {
@@ -247,13 +342,3 @@ export function gearById(id: string): GearDef | undefined {
 export function gearForSlot(slot: SlotId): GearDef[] {
   return GEAR.filter((g) => g.slot === slot);
 }
-
-export const STAT_LABELS: { key: keyof GearStats; label: string; fmt: (v: number) => string }[] = [
-  { key: 'damage', label: 'Damage', fmt: (v) => `${+v.toFixed(1)}` },
-  { key: 'hp', label: 'HP', fmt: (v) => `${Math.round(v)}` },
-  { key: 'defense', label: 'Defense', fmt: (v) => `${Math.round(v * 100)}%` },
-  { key: 'poison', label: 'Poison', fmt: (v) => `${Math.round(v)}` },
-  { key: 'paralysis', label: 'Paralysis', fmt: (v) => `${Math.round(v)}` },
-  { key: 'stagger', label: 'Stagger', fmt: (v) => `${Math.round(v)}` },
-  { key: 'iframes', label: 'I-frames', fmt: (v) => `+${v.toFixed(2)}s` },
-];
