@@ -10,6 +10,7 @@ export class AudioEngine {
   private master: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private hum: { osc: OscillatorNode; gain: GainNode; started: number } | null = null;
+  private chargeHum: { osc: OscillatorNode; gain: GainNode } | null = null;
   enabled = true;
 
   /** Must be called from a user gesture handler (mousedown/keydown). */
@@ -98,6 +99,18 @@ export class AudioEngine {
     this.tone(320, 160, 0.12, 0.05, 'triangle');
   }
 
+  /** Daggers: quick light cut. */
+  swingLight(): void {
+    this.noise(0.09, 0.11, 'bandpass', 3400, 900);
+    this.tone(520, 260, 0.06, 0.04, 'triangle');
+  }
+
+  /** Greatsword: heavy whoosh. */
+  swingHeavy(): void {
+    this.noise(0.3, 0.24, 'bandpass', 900, 160);
+    this.tone(150, 60, 0.26, 0.16, 'sawtooth');
+  }
+
   /** Player attack lands on the enemy. */
   hitEnemy(): void {
     this.tone(180, 55, 0.16, 0.5, 'sine');
@@ -113,6 +126,59 @@ export class AudioEngine {
   /** Dodge movement (whoosh). */
   dodge(): void {
     this.noise(0.22, 0.13, 'bandpass', 900, 2600);
+  }
+
+  /** Monster leaps (slam takeoff). */
+  leap(): void {
+    this.noise(0.3, 0.18, 'bandpass', 500, 2400);
+    this.tone(180, 320, 0.24, 0.1, 'triangle');
+  }
+
+  /** Greatsword charge: rising hum. */
+  chargeStart(): void {
+    if (!this.ctx || !this.master || !this.enabled) return;
+    this.chargeStop();
+    const t = this.now();
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(90, t);
+    const flt = this.ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.value = 900;
+    flt.Q.value = 4;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    osc.connect(flt);
+    flt.connect(gain);
+    gain.connect(this.master);
+    osc.start(t);
+    this.chargeHum = { osc, gain };
+  }
+
+  chargeProgress(frac: number): void {
+    if (!this.chargeHum || !this.ctx) return;
+    const t = this.now();
+    this.chargeHum.osc.frequency.setTargetAtTime(90 + 330 * frac, t, 0.05);
+    this.chargeHum.gain.gain.setTargetAtTime(0.03 + 0.1 * frac, t, 0.05);
+  }
+
+  chargeStop(): void {
+    if (!this.chargeHum) return;
+    try {
+      const t = this.now();
+      this.chargeHum.gain.gain.cancelScheduledValues(t);
+      this.chargeHum.gain.gain.setTargetAtTime(0.0001, t, 0.03);
+      this.chargeHum.osc.stop(t + 0.15);
+    } catch {
+      /* already stopped */
+    }
+    this.chargeHum = null;
+  }
+
+  /** Charge reached full power. */
+  chargeReady(): void {
+    this.tone(880, 880, 0.12, 0.18, 'sine');
+    this.tone(1320, 1320, 0.18, 0.12, 'sine', 0.05);
   }
 
   /** Enemy attack winds connect with the player. */

@@ -3,6 +3,7 @@
  * All values are seconds / meters / raw damage units unless noted.
  * The debug panel (backquote `) mutates this object live at runtime.
  */
+import type { MovesetId } from './data';
 
 export type Vec2 = { x: number; z: number };
 
@@ -22,6 +23,8 @@ export type AttackDef = {
   lockAimAt?: number;
   // sweep-only
   arcSpanDeg?: number;
+  // slam-only: fraction of `active` spent airborne before impact
+  leapFrac?: number;
   // decision gates
   minRange: number;
   maxRange: number;
@@ -44,14 +47,37 @@ export interface AttackConfig {
   lungeMaxDistance?: number;
   lockAimAt?: number;
   arcSpanDeg?: number;
+  leapFrac?: number;
   minRange: number;
   maxRange: number;
   weight: number;
 }
 
+/** Per-moveset player attack timing. Weapon `damage` is per hit; combos/charge scale it. */
+export interface MovesetConfig {
+  name: string;
+  windup: number;
+  active: number;
+  recovery: number;
+  /** Stagger buildup per hit at charge/combo multiplier 1. */
+  staggerDamage: number;
+  /** Melee reach, center-to-center (enemy radius added at test time). */
+  range: number;
+  /** Small forward drift while the swing is active. */
+  lungeStep: number;
+  /** How long a queued attack survives in the input buffer. */
+  inputBuffer: number;
+  /** Base speed of the auto step-in toward the enemy (m/s). */
+  autoStepSpeed: number;
+  /** DAGGERS: chain window after a swing to advance the combo stage. */
+  combo?: { window: number; stageMult: number[]; finisherStagger: number };
+  /** GREATSWORD: hold-to-charge a big hit. */
+  charge?: { min: number; max: number; maxMult: number; maxStaggerMult: number; rangeBonus: number };
+}
+
 export const CONFIG = {
   meta: {
-    version: '1.0.0',
+    version: '1.1.0',
     fixedClampDt: 1 / 20, // max sim step per frame (s)
   },
 
@@ -85,17 +111,48 @@ export const CONFIG = {
     capsuleHeight: 1.75,
     maxHp: 100,
     faceLerp: 10,
-    /** Basic attack (LMB). Three phases like the enemy attacks. */
-    attack: {
-      windup: 0.08,
-      active: 0.11,
-      recovery: 0.34,
-      range: 2.45, // measured center-to-center; enemy radius added at test time
-      damage: 9,
-      staggerDamage: 12,
-      lungeStep: 0.55, // small forward step during attack
-      inputBuffer: 0.16,
-    },
+    /**
+     * Per-moveset basic attack (LMB). Three phases like enemy attacks.
+     * sword = balanced single hits; daggers = very fast 3-hit combos;
+     * greatsword = slow, heavy, hold LMB to charge a big hit.
+     */
+    movesets: {
+      sword: {
+        name: 'Sword',
+        windup: 0.08,
+        active: 0.11,
+        recovery: 0.34,
+        staggerDamage: 12,
+        range: 2.45,
+        lungeStep: 0.55,
+        inputBuffer: 0.16,
+        autoStepSpeed: 7.5,
+      },
+      daggers: {
+        name: 'Daggers',
+        windup: 0.05,
+        active: 0.07,
+        recovery: 0.15,
+        staggerDamage: 5,
+        range: 2.25,
+        lungeStep: 0.3,
+        inputBuffer: 0.3,
+        autoStepSpeed: 9,
+        combo: { window: 0.7, stageMult: [1, 1, 1.9], finisherStagger: 3 },
+      },
+      greatsword: {
+        name: 'Great Sword',
+        windup: 0.19,
+        active: 0.13,
+        recovery: 0.5,
+        staggerDamage: 26,
+        range: 2.95,
+        lungeStep: 0.5,
+        inputBuffer: 0.18,
+        autoStepSpeed: 6.5,
+        charge: { min: 0.18, max: 1.15, maxMult: 2.3, maxStaggerMult: 2.2, rangeBonus: 0.8 },
+      },
+    } satisfies Record<MovesetId, MovesetConfig>,
     /** Directional dodge (WASD). Startup -> active(i-frames) -> recovery. */
     dodge: {
       startup: 0.07,
@@ -114,11 +171,7 @@ export const CONFIG = {
     moveSpeed: 2.6,
     strafeSpeed: 1.9,
     turnLerp: 6.5,
-    preferredMin: 4.0,
-    preferredMax: 5.6,
-    observeMin: 0.55, // observation pause after recovery (s)
-    observeMax: 1.25,
-    minPauseBetweenAttacks: 1.15, // never attacks continuously
+    // cadence + spacing live on each EnemyDef.ai (data.ts)
   },
 
   /**
@@ -138,7 +191,11 @@ export const CONFIG = {
     },
   },
 
-  /** The three enemy attack patterns — data driven, never hardcoded in the AI. */
+  /**
+   * The three enemy attack patterns — data driven, never hardcoded in the AI.
+   * ALL attacks aim at where the player stood when the windup (red glow)
+   * started; nothing tracks a moving player.
+   */
   attacks: {
     sweep: {
       name: 'Horizontal Sweep',
@@ -167,21 +224,22 @@ export const CONFIG = {
       hitbox: 'line' as const,
       lungeSpeed: 10.5,
       lungeMaxDistance: 3.6,
-      lockAimAt: 0.65, // fraction of windup after which aim locks
+      lockAimAt: 1.0, // aim fully locked from windup start (attacks target the captured spot)
       minRange: 3.2,
       maxRange: 9.5,
       weight: 1.0,
     },
     slam: {
-      name: 'Ground Slam',
+      name: 'Leap Slam',
       windup: 1.3,
-      active: 0.18,
+      active: 0.66,
       recovery: 1.7,
       damage: 22,
       staggerDamage: 0,
-      range: 4.15, // AoE radius centered on the enemy
+      range: 4.15, // AoE radius centered where the player STOOD (leap landing point)
       telegraph: 'circle' as const,
       hitbox: 'circle' as const,
+      leapFrac: 0.58, // fraction of `active` spent airborne before the impact window
       minRange: 0,
       maxRange: 5.2,
       weight: 1.0,
@@ -215,3 +273,8 @@ export const CONFIG = {
 export type MutableConfig = typeof CONFIG;
 
 export const ATTACK_IDS: AttackId[] = ['sweep', 'lunge', 'slam'];
+
+/** Typed per-moveset lookup (the literal CONFIG type narrows unions). */
+export function movesetConfig(id: MovesetId): MovesetConfig {
+  return CONFIG.player.movesets[id];
+}

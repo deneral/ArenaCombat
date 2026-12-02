@@ -1,10 +1,14 @@
 /**
- * Player profile: monster parts, owned gear, equipped gear, victories.
+ * Player profile: monster materials, owned gear, equipped gear, victories.
  * Persisted to localStorage (guarded — private mode / SSR safe).
+ * Drops use the rarity pipeline in data.ts: kill -> rarity roll -> item roll.
  */
-import { GEAR, NEUTRAL_MODS, PARTS, SKILLS, SKILL_ORDER, SLOTS, enemyById, gearById, type AilmentType, type DropDef, type ElementType, type GearDef, type PartId, type SkillId, type SkillMods, type SlotId } from './data';
+import {
+  GEAR, NEUTRAL_MODS, PARTS, SKILLS, SKILL_ORDER, SLOTS, enemyById, gearById, rollKillDrops,
+  type AilmentType, type Drop, type ElementType, type GearDef, type MovesetId, type PartId, type SkillId, type SkillMods, type SlotId,
+} from './data';
 
-const KEY = 'arena-combat-profile-v1';
+const KEY = 'arena-combat-profile-v2';
 const STARTER_WEAPON = 'iron_blade';
 
 interface SaveData {
@@ -14,10 +18,12 @@ interface SaveData {
   wins: Record<string, number>;
 }
 
-export interface Drop { part: PartId; amount: number }
+export type { Drop };
 
 export interface Loadout {
-  /** Weapon raw damage. */
+  /** Weapon moveset (drives attack timing / combos / charge). */
+  moveset: MovesetId;
+  /** Weapon raw damage per hit. */
   damage: number;
   /** Weapon element (mutually exclusive with status). */
   element: { type: ElementType; value: number } | null;
@@ -81,13 +87,8 @@ export class Profile {
   }
 
   rollDrops(defId: string): Drop[] {
-    const out: Drop[] = [];
-    const roll = (d: DropDef) => {
-      if (Math.random() > d.chance) return;
-      out.push({ part: d.part, amount: d.min + Math.floor(Math.random() * (d.max - d.min + 1)) });
-    };
-    enemyById(defId).drops.forEach(roll);
-    return out;
+    // KILL -> N rarity rolls -> item rolls from each rarity pool (data.ts)
+    return rollKillDrops(enemyById(defId), Math.random);
   }
 
   registerWin(enemyId: string): void {
@@ -130,6 +131,7 @@ export class Profile {
 
   /** Weapon + skills of everything equipped. */
   loadout(): Loadout {
+    let moveset: MovesetId = 'sword';
     let damage = 10;
     let element: Loadout['element'] = null;
     let status: Loadout['status'] = null;
@@ -141,6 +143,7 @@ export class Profile {
       const g = this.equipped[s.id] ? gearById(this.equipped[s.id]!) : undefined;
       if (!g) continue;
       if (s.id === 'weapon') {
+        moveset = g.moveset ?? 'sword';
         damage = g.damage ?? damage;
         element = g.element ? { ...g.element } : null;
         status = g.status ? { ...g.status } : null;
@@ -158,6 +161,6 @@ export class Profile {
       for (const k of Object.keys(m) as (keyof SkillMods)[]) mods[k] += m[k] ?? 0;
     }
     mods.defense = Math.min(0.6, mods.defense);
-    return { damage, element, status, skillPoints, skillLevels, mods };
+    return { moveset, damage, element, status, skillPoints, skillLevels, mods };
   }
 }
