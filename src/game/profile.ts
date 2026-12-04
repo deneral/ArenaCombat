@@ -1,12 +1,8 @@
 /**
- * Player profile: monster materials, owned gear, equipped gear, victories.
+ * Player profile: monster parts, owned gear, equipped gear, victories.
  * Persisted to localStorage (guarded — private mode / SSR safe).
- * Drops use the rarity pipeline in data.ts: kill -> rarity roll -> item roll.
  */
-import {
-  GEAR, NEUTRAL_MODS, PARTS, SKILLS, SKILL_ORDER, SLOTS, enemyById, gearById, rollKillDrops,
-  type AilmentType, type Drop, type ElementType, type GearDef, type MovesetId, type PartId, type SkillId, type SkillMods, type SlotId,
-} from './data';
+import { GEAR, NEUTRAL_MODS, PARTS, RARITIES, SKILLS, SKILL_ORDER, SLOTS, dropPool, enemyById, gearById, type AilmentType, type ElementType, type GearDef, type PartId, type Rarity, type SkillId, type SkillMods, type SlotId, type WeaponType } from './data';
 
 const KEY = 'arena-combat-profile-v2';
 const STARTER_WEAPON = 'iron_blade';
@@ -18,12 +14,12 @@ interface SaveData {
   wins: Record<string, number>;
 }
 
-export type { Drop };
+export interface Drop { part: PartId; amount: number; rarity: Rarity }
 
 export interface Loadout {
-  /** Weapon moveset (drives attack timing / combos / charge). */
-  moveset: MovesetId;
-  /** Weapon raw damage per hit. */
+  /** Weapon class. */
+  wtype: WeaponType;
+  /** Weapon raw damage. */
   damage: number;
   /** Weapon element (mutually exclusive with status). */
   element: { type: ElementType; value: number } | null;
@@ -86,9 +82,38 @@ export class Profile {
     this.save();
   }
 
-  rollDrops(defId: string): Drop[] {
-    // KILL -> N rarity rolls -> item rolls from each rarity pool (data.ts)
-    return rollKillDrops(enemyById(defId), Math.random);
+  /**
+   * Kill reward: for each roll -> roll a RARITY (weighted) -> roll an ITEM from that rarity's pool
+   * (monster-specific materials weigh 3, shared materials weigh 1). Duplicate results are merged.
+   */
+  rollDrops(defId: string, rnd: () => number = Math.random): Drop[] {
+    const merged = new Map<PartId, Drop>();
+    const def = enemyById(defId);
+    for (let i = 0; i < def.rolls; i++) {
+      // 1) rarity roll
+      const total = RARITIES.reduce((t, r) => t + r.weight, 0);
+      let r = rnd() * total;
+      let rarity = RARITIES[0];
+      for (const x of RARITIES) {
+        r -= x.weight;
+        if (r <= 0) { rarity = x; break; }
+      }
+      // 2) item roll inside that rarity
+      const pool = dropPool(def.id, rarity.id);
+      if (!pool.length) continue;
+      const pw = pool.reduce((t, p) => t + p.weight, 0);
+      let q = rnd() * pw;
+      let pick = pool[pool.length - 1].part;
+      for (const p of pool) {
+        q -= p.weight;
+        if (q <= 0) { pick = p.part; break; }
+      }
+      const amount = rarity.amount[0] + Math.floor(rnd() * (rarity.amount[1] - rarity.amount[0] + 1));
+      const prev = merged.get(pick);
+      if (prev) prev.amount += amount;
+      else merged.set(pick, { part: pick, amount, rarity: rarity.id });
+    }
+    return [...merged.values()].sort((a, b) => RARITIES.findIndex((x) => x.id === b.rarity) - RARITIES.findIndex((x) => x.id === a.rarity));
   }
 
   registerWin(enemyId: string): void {
@@ -131,8 +156,8 @@ export class Profile {
 
   /** Weapon + skills of everything equipped. */
   loadout(): Loadout {
-    let moveset: MovesetId = 'sword';
     let damage = 10;
+    let wtype: WeaponType = 'sword';
     let element: Loadout['element'] = null;
     let status: Loadout['status'] = null;
     const skillPoints = {} as Record<SkillId, number>;
@@ -143,8 +168,8 @@ export class Profile {
       const g = this.equipped[s.id] ? gearById(this.equipped[s.id]!) : undefined;
       if (!g) continue;
       if (s.id === 'weapon') {
-        moveset = g.moveset ?? 'sword';
         damage = g.damage ?? damage;
+        wtype = g.wtype ?? 'sword';
         element = g.element ? { ...g.element } : null;
         status = g.status ? { ...g.status } : null;
       } else {
@@ -161,6 +186,6 @@ export class Profile {
       for (const k of Object.keys(m) as (keyof SkillMods)[]) mods[k] += m[k] ?? 0;
     }
     mods.defense = Math.min(0.6, mods.defense);
-    return { moveset, damage, element, status, skillPoints, skillLevels, mods };
+    return { wtype, damage, element, status, skillPoints, skillLevels, mods };
   }
 }

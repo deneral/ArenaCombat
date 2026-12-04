@@ -11,17 +11,17 @@
  *   effects -> camera (real dt) -> HUD (real dt) -> debug -> render
  */
 import * as THREE from 'three';
-import { CONFIG, movesetConfig, type AttackId } from './config';
+import { CONFIG, type AttackId } from './config';
 import { buildArena } from './arena';
 import { AudioEngine } from './audio';
 import { Effects, Telegraphs } from './effects';
 import { CameraController } from './camera-controller';
-import { Player, type AttackSwingInfo } from './player';
+import { Player } from './player';
 import { Enemy, type HitboxSample } from './enemy';
 import { Hud } from './hud';
 import { Hub, type HubResult } from './hub';
 import { Profile } from './profile';
-import { ELEMENTS, MOVESETS, PARTS, RARITIES, enemyById, gearById, type Ailments } from './data';
+import { ELEMENTS, PARTS, enemyById } from './data';
 import type { AilmentType } from './data';
 import { DebugOverlay } from './debug';
 import { meleeInRange, pointInArc, pointInLunge, pointInCircle } from './combat-math';
@@ -62,7 +62,6 @@ export class Game {
   private restartT = 0; // real seconds until auto reset
   private prevEnemyState = 'idle' as string;
   private prevPlayerAttack = 'none' as string;
-  private wasCharging = false;
   private afterimageTimer = 0;
   private fpsAcc = 0;
   private fpsFrames = 0;
@@ -74,11 +73,12 @@ export class Game {
   private onKeyUp: (e: KeyboardEvent) => void;
   private onMouseDown: (e: MouseEvent) => void;
   private onMouseUp: (e: MouseEvent) => void;
+  private onTouchMove: (e: TouchEvent) => void;
   private onContext: (e: Event) => void;
   private onResize: () => void;
   private onTouchStart: (e: TouchEvent) => void;
   private onTouchEnd: (e: TouchEvent) => void;
-  private touch: { x: number; y: number; t: number } | null = null;
+  private touch: { x: number; y: number; t: number; holding: boolean; swiped: boolean } | null = null;
   private lastTouchAt = 0;
 
   constructor(private mount: HTMLDivElement) {
@@ -106,11 +106,9 @@ export class Game {
 
     // ---- entities ----
     this.player = new Player(this.scene, this.fx, this.camCtl, {
-      onAttackActive: (info) => this.onPlayerAttackActive(info),
+      onAttackActive: () => this.onPlayerAttackActive(),
       onDodgeStart: () => this.onPlayerDodgeStart(),
       onInvulnChange: () => undefined,
-      onChargeStart: () => this.audio.chargeStart(),
-      onChargeReady: () => this.audio.chargeReady(),
     });
     this.enemy = new Enemy(this.scene, this.telegraphs, this.audio, () => this.simTime);
 
@@ -137,35 +135,40 @@ export class Game {
       if (e.button === 0 && this.roundState === 'fighting' && !this.dbg.isUiEvent(e.target as HTMLElement | null)) this.player.pressAttack();
     };
     this.onMouseUp = (e: MouseEvent) => {
-      if (e.button === 0 && this.roundState === 'fighting') this.player.releaseAttack();
+      if (performance.now() - this.lastTouchAt < 600) return;
+      if (e.button === 0) this.player.releaseAttack();
     };
-    // touch: SWIPE = dodge in the swipe direction (camera-relative), TAP = attack,
-    // HOLD = greatsword charge (press starts charging, release unleashes)
+    // touch: SWIPE = dodge in the swipe direction (camera-relative), TAP = attack
     this.onTouchStart = (e: TouchEvent) => {
       this.audio.unlock();
       if (this.roundState !== 'fighting' || e.touches.length !== 1) { this.touch = null; return; }
       const t = e.touches[0];
-      this.touch = { x: t.clientX, y: t.clientY, t: performance.now() };
-      if (this.player.moveset === 'greatsword') this.player.pressAttack();
+      this.touch = { x: t.clientX, y: t.clientY, t: performance.now(), holding: false, swiped: false };
+    };
+    // moving far = swipe: dodge right away (and drop a held charge)
+    this.onTouchMove = (e: TouchEvent) => {
+      const st = this.touch;
+      if (!st || st.swiped || this.roundState !== 'fighting') return;
+      const t = e.touches[0];
+      if (!t) return;
+      const dx = t.clientX - st.x;
+      const dy = t.clientY - st.y;
+      if (Math.hypot(dx, dy) >= 28) {
+        st.swiped = true;
+        this.lastTouchAt = performance.now();
+        this.player.cancelHold();
+        this.player.requestDodge({ sx: dx, sy: dy });
+      }
     };
     this.onTouchEnd = (e: TouchEvent) => {
-      const start = this.touch;
+      const st = this.touch;
       this.touch = null;
-      if (!start || this.roundState !== 'fighting') return;
-      const t = e.changedTouches[0];
-      if (!t) return;
+      if (!st || this.roundState !== 'fighting') return;
       this.lastTouchAt = performance.now();
       e.preventDefault();
-      const dx = t.clientX - start.x;
-      const dy = t.clientY - start.y;
-      if (Math.hypot(dx, dy) >= 28) {
-        this.player.cancelCharge(); // swiping away aborts the charge
-        this.player.requestDodge({ sx: dx, sy: dy });
-      } else if (this.player.moveset === 'greatsword') {
-        this.player.releaseAttack(); // tap = quick swing, hold = charged release
-      } else {
-        this.player.requestAttack();
-      }
+      if (st.swiped) return;
+      if (st.holding) this.player.releaseAttack();
+      else this.player.requestAttack(); // tap
     };
     this.onContext = (e: Event) => e.preventDefault();
     this.onResize = () => {
@@ -177,6 +180,7 @@ export class Game {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('touchmove', this.onTouchMove, { passive: true });
     window.addEventListener('contextmenu', this.onContext);
     window.addEventListener('resize', this.onResize);
     window.addEventListener('touchstart', this.onTouchStart, { passive: true });
@@ -256,27 +260,19 @@ export class Game {
     this.simTime += dt;
 
     // ---- update entities ----
-    this.player.update(dt, this.enemy.pos);
-    this.enemy.update(dt, this.player.pos);
-    this.separateBodies();
-
-    // slam landing impact (single-frame flag from the enemy)
-    if (this.enemy.landedThisFrame && this.roundState === 'fighting') {
-      const def = this.enemy.attackDef;
-      if (def) {
-        this.fx.ring(this.enemy.pos.clone().setY(0.05), def.range, 0.55, 0xff5a48, 0.35);
-        this.fx.ring(this.enemy.pos.clone().setY(0.05), def.range * 0.55, 0.4, 0xff2418, 0.3);
-        this.fx.sparks(new THREE.Vector3(this.enemy.pos.x, 0.6, this.enemy.pos.z), 30, 'red');
-        this.camCtl.addTrauma(0.55);
-        this.audio.slam();
-      }
+    // touch hold -> charge (great sword): holding still for a moment starts the charge
+    if (this.touch && !this.touch.holding && !this.touch.swiped && this.player.weaponClass.charge
+        && performance.now() - this.touch.t > this.player.weaponClass.charge.holdToCharge * 1000 + 60) {
+      this.touch.holding = true;
+      this.player.beginHold();
     }
-
-    // greatsword charge hum follows the charge fraction
-    const charging = this.player.chargePhase === 'charging';
-    if (charging) this.audio.chargeProgress(this.player.chargeFrac);
-    else if (this.wasCharging) this.audio.chargeStop();
-    this.wasCharging = charging;
+    const pa = this.player.attackPhase;
+    this.player.update(dt, this.enemy.pos, this.enemy.radius);
+    this.enemy.update(dt, this.player.pos, {
+      attacking: pa === 'approach' || pa === 'charge' || pa === 'windup' || pa === 'active',
+      vulnerable: pa === 'recovery' || this.player.dodgePhase === 'recovery',
+    });
+    this.separateBodies();
 
     // ---- resolve combat ----
     this.resolvePlayerAttack();
@@ -313,14 +309,12 @@ export class Game {
   //  COMBAT RESOLUTION
   // ================================================================
 
-  /** Player melee: damage only when the swing actually connects. Weapon-aware
-   *  (combo stage / charge multipliers from the Player state machine). */
+  /** Player melee: damage only when the swing actually connects. */
   private resolvePlayerAttack(): void {
+    const H = this.player.currentHit;
     if (this.roundState !== 'fighting') return;
-    if (this.player.attackPhase === 'active' && !this.player.attackHasHit && !this.enemy.dead) {
-      const ms = movesetConfig(this.player.moveset);
-      const range = this.player.attackRange;
-      const inRange = meleeInRange(this.player.pos.x, this.player.pos.z, this.enemy.pos.x, this.enemy.pos.z, range, CONFIG.enemy.radius);
+    if (this.player.attackPhase === 'active' && !this.player.attackHasHit && !this.enemy.dead && !this.enemy.burrowed) {
+      const inRange = meleeInRange(this.player.pos.x, this.player.pos.z, this.enemy.pos.x, this.enemy.pos.z, H.range, this.enemy.radius);
       if (inRange) {
         this.player.attackHasHit = true;
         const countered = this.counterT > 0;
@@ -328,12 +322,11 @@ export class Game {
         const L = this.profile.loadout();
 
         // weapon raw damage (Attack Up) + element damage (enemy weakness x Elemental Attack)
-        // scaled by the swing multiplier (dagger combo stage / greatsword charge)
-        const swingMult = this.player.swingDamageMult;
-        const phys = Math.max(1, L.damage) * swingMult * L.mods.attackMult;
+        const phys = Math.max(1, L.damage) * L.mods.attackMult;
         const elemMult = L.element ? this.enemy.def.elemMult[L.element.type] : 0;
-        const elem = L.element ? L.element.value * elemMult * L.mods.elementMult * swingMult : 0;
-        let dmg = (phys + elem) * CONFIG.tuning.playerDamageMult;
+        const elem = L.element ? L.element.value * elemMult * L.mods.elementMult : 0;
+        // weapon class multiplier: dagger hits are small, great sword hits are huge, charge multiplies it
+        let dmg = (phys + elem) * H.dmgMult * CONFIG.tuning.playerDamageMult;
         let ailMult = 1;
         if (countered) {
           dmg *= CONFIG.perfectDodge.counterDamageMult + L.mods.counterDmg;
@@ -345,39 +338,32 @@ export class Game {
         if (staggered) dmg *= CONFIG.ailments.stagger.damageTakenMultiplier;
 
         this.enemy.takeDamage(dmg);
-
-        // buildup: weapon status (if any) + every weapon's posture damage
+        // status weapons: buildup of ONE ailment per hit (scaled by the matching skill)
         const st = L.status;
         const buildMult = !st ? 1 : st.type === 'poison' ? L.mods.poisonBuild : st.type === 'paralysis' ? L.mods.paralysisBuild : L.mods.staggerBuild;
-        const combo = this.player.moveset === 'daggers' ? ms.combo : null;
-        const finisher = combo && this.player.comboStage === combo.stageMult.length - 1 ? combo.finisherStagger : 0;
-        const posture = ms.staggerDamage * this.player.swingStaggerMult + finisher;
-        const buildup: Partial<Ailments> = {};
-        if (st) buildup[st.type] = st.value * buildMult * ailMult;
-        buildup.stagger = (buildup.stagger ?? 0) + posture * ailMult;
-        const fired = this.enemy.dead ? [] : this.enemy.applyAilments(buildup, L.mods.poisonDmg);
+        const fired = this.enemy.dead || !st ? [] : this.enemy.applyAilments(
+          { [st.type]: st.value * buildMult * H.statusMult * ailMult },
+          L.mods.poisonDmg
+        );
 
-        // feedback — stronger for charged hits and dagger finishers
-        const powerHit = this.player.chargedSwing || (this.player.moveset === 'daggers' && this.player.comboStage === 2);
+        // feedback
         const contact = new THREE.Vector3(
           (this.player.pos.x + this.enemy.pos.x) / 2,
           1.15,
           (this.player.pos.z + this.enemy.pos.z) / 2
         );
-        this.fx.sparks(contact, powerHit ? 28 : 16, 'white');
-        this.fx.flash(contact, powerHit ? 0.42 : 0.28, 0xffffff);
+        const big = H.dmgMult >= 1.5;
+        this.fx.sparks(contact, big ? 26 : H.dmgMult < 0.7 ? 8 : 16, 'white');
+        this.fx.flash(contact, big ? 0.45 : 0.28, 0xffffff);
+        if (H.label) this.hud.showHitLabel(H.label);
         if (L.element) {
           const hex = ELEMENTS[L.element.type].hex;
           this.fx.flash(contact, elemMult > 1 ? 0.6 : 0.4, hex, 0.22);
           if (elemMult > 1) this.fx.ring(contact.clone().setY(0.05), 1.3, 0.3, hex, 0.3);
         }
-        if (this.player.chargedSwing) {
-          this.fx.ring(new THREE.Vector3(this.player.pos.x, 0.06, this.player.pos.z), 1.7, 0.32, 0xffb43c, 0.25);
-          this.camCtl.addTrauma(0.42);
-        }
         this.audio.hitEnemy();
-        this.hitstop(powerHit ? { duration: 0.15, scale: 0.05 } : CONFIG.hitstop.onPlayerHit);
-        this.camCtl.addTrauma(powerHit ? 0.38 : 0.22);
+        this.hitstop(big ? { duration: CONFIG.hitstop.onPlayerHit.duration * 1.6, scale: CONFIG.hitstop.onPlayerHit.scale } : H.dmgMult < 0.7 ? { duration: 0.04, scale: 0.1 } : CONFIG.hitstop.onPlayerHit);
+        this.camCtl.addTrauma(big ? 0.34 : H.dmgMult < 0.7 ? 0.1 : 0.22);
         this.ailmentFx(fired);
       }
     }
@@ -430,6 +416,7 @@ export class Game {
       const def = this.enemy.attackDef!;
       const dmg = def.damage * CONFIG.tuning.enemyDamageMult * this.enemy.def.damageMult * (1 - this.profile.loadout().mods.defense);
       this.player.takeDamage(dmg);
+      this.player.interrupt();
       this.audio.hurt();
       this.hud.damageVignette();
       this.hitstop(CONFIG.hitstop.onEnemyHit);
@@ -467,14 +454,15 @@ export class Game {
   //  AUX SYSTEMS
   // ================================================================
 
-  /** Keep capsules from interpenetrating (except during attack travel — hitbox rules). */
+  /** Keep capsules from interpenetrating (except during lunge — hitbox rules). */
   private separateBodies(): void {
     if (this.enemy.dead || this.player.dead) return;
-    if (this.enemy.state === 'active') return; // lunge / slam leap: no pushback mid-attack
+    if (this.enemy.burrowed) return;
+    if (this.enemy.state === 'active' && this.enemy.attackDef?.hitbox === 'line') return;
     const dx = this.enemy.pos.x - this.player.pos.x;
     const dz = this.enemy.pos.z - this.player.pos.z;
     const d = Math.hypot(dx, dz);
-    const minD = CONFIG.enemy.radius + CONFIG.player.radius + 0.18;
+    const minD = this.enemy.radius + CONFIG.player.radius + 0.18;
     if (d < minD && d > 0.0001) {
       const push = (minD - d) / 2;
       const nx = dx / d;
@@ -486,37 +474,16 @@ export class Game {
     }
   }
 
-  private onPlayerAttackActive(info: AttackSwingInfo): void {
+  private onPlayerAttackActive(): void {
+    this.audio.swing();
     const facing = this.player.group.rotation.y;
     const fwd = new THREE.Vector3(Math.sin(facing), 0, Math.cos(facing));
     const p = this.player.pos.clone().addScaledVector(fwd, 0.55);
-    switch (info.moveset) {
-      case 'daggers': {
-        // quick crossing cuts; the finisher is a wide X
-        this.audio.swingLight();
-        const tilt = (info.comboStage % 2 === 0 ? 1 : -1) * 0.45;
-        const finisher = info.comboStage === 2;
-        this.fx.slash(p, facing, { size: finisher ? 1.0 : 0.72, life: 0.12, span: finisher ? 2.6 : 1.9, tilt });
-        if (finisher) this.fx.slash(p, facing, { size: 0.9, life: 0.14, span: 2.3, tilt: -tilt * 1.35 });
-        break;
-      }
-      case 'greatsword': {
-        this.audio.swingHeavy();
-        this.fx.slash(p, facing, {
-          size: info.charged ? 1.75 : 1.4,
-          life: 0.24,
-          span: info.charged ? 3.4 : 2.8,
-          color: info.charged ? 0xffcf6a : 0xffffff,
-          tilt: info.charged ? 0 : 0.35,
-        });
-        if (info.charged) this.fx.ring(this.player.pos.clone().setY(0.06), 1.5, 0.3, 0xffb43c, 0.2);
-        break;
-      }
-      default: {
-        this.audio.swing();
-        this.fx.slash(p, facing, { size: 1, span: 2.2 });
-      }
-    }
+    const H = this.player.currentHit;
+    const wc = this.player.weaponClass.id;
+    const scale = wc === 'greatsword' ? 1.35 + (H.label ? 0.35 : 0) : wc === 'dagger' ? 0.75 : 1;
+    const tilt = wc === 'dagger' ? (H.step % 2 ? 0.7 : -0.7) : 0;
+    this.fx.slash(p, facing, scale, tilt);
   }
 
   private onPlayerDodgeStart(): void {
@@ -540,11 +507,15 @@ export class Game {
   private enemyStateEffects(): void {
     const s = this.enemy.state;
     if (s !== this.prevEnemyState) {
-      if (s === 'active') {
-        const def = this.enemy.attackDef!;
+      const def = this.enemy.attackDef;
+      if (s === 'active' && def) {
+        const c = this.enemy.attackCenter();
         if (def.hitbox === 'circle') {
-          // leap takeoff — the slam impact FX fire on landing (frame loop)
-          this.fx.sparks(new THREE.Vector3(this.enemy.pos.x, 0.4, this.enemy.pos.z), 12, 'red');
+          // ground impact (self slam or on the locked target spot)
+          this.fx.ring(c.clone(), def.range, 0.55, 0xff5a48, 0.35);
+          this.fx.ring(c.clone(), def.range * 0.55, 0.4, 0xff2418, 0.3);
+          this.fx.sparks(new THREE.Vector3(c.x, 0.6, c.z), def.burrow ? 34 : 26, def.burrow ? 'white' : 'red');
+          this.camCtl.addTrauma(def.burrow ? 0.5 : 0.45);
         } else if (def.hitbox === 'arc') {
           this.fx.trailArc(this.enemy.pos.clone(), this.enemy.heading, def.range);
           this.camCtl.addTrauma(0.18);
@@ -552,6 +523,9 @@ export class Game {
           this.fx.flash(new THREE.Vector3(this.enemy.pos.x, 1.2, this.enemy.pos.z), 0.4, 0xff5a48);
           this.camCtl.addTrauma(0.2);
         }
+      } else if (s === 'windup' && def?.burrow) {
+        this.fx.ring(this.enemy.pos.clone(), 1.8, 0.5, 0xb6a070, 0.4);
+        this.fx.sparks(new THREE.Vector3(this.enemy.pos.x, 0.3, this.enemy.pos.z), 18, 'white');
       }
       this.prevEnemyState = s;
     }
@@ -582,14 +556,11 @@ export class Game {
       this.enemy.poisonActive ? this.enemy.poisonRemaining : 0,
       this.enemy.state === 'paralyzed' ? Math.max(0, CONFIG.ailments.paralysis.duration - this.enemy.paralysisT) : 0
     );
+    const e = this.enemy;
+    this.hud.setWarning(e.state === 'windup' && e.attackDef ? e.attackDef.name : null);
+    const ch = this.player.weaponClass.charge;
+    this.hud.setCharge(ch && this.player.attackPhase === 'charge' ? Math.min(1, this.player.chargeT / ch.levels[ch.levels.length - 1].time) : -1, this.player.chargeLevel);
     this.hud.setCounter(this.counterT > 0 ? this.counterT / CONFIG.perfectDodge.counterWindow : -1);
-    // weapon / combo / charge combat state
-    this.hud.setCombatState({
-      moveset: this.player.moveset,
-      comboStage: this.player.comboStage,
-      comboChainOpen: this.player.comboChainOpen,
-      chargeFrac: this.player.chargePhase === 'charging' ? this.player.chargeFrac : -1,
-    });
   }
 
   private debugTick(rdt: number): void {
@@ -612,7 +583,7 @@ export class Game {
       this.player.pos,
       this.player.group.rotation.y,
       this.enemy.pos,
-      this.player.attackRange
+      this.player.currentHit.range + this.enemy.radius
     );
   }
 
@@ -621,16 +592,12 @@ export class Game {
     this.roundState = 'victory';
     this.restartT = 2.8;
     this.audio.victory();
-    this.audio.chargeStop();
     const def = this.enemy.def;
-    // KILL -> RARITY ROLL -> ITEM ROLL (rarity pipeline in data.ts)
     const drops = this.profile.rollDrops(def.id);
     this.profile.addParts(drops);
     this.profile.registerWin(def.id);
     this.pendingResult = { victory: true, enemyName: def.name, drops };
-    const list = drops.length
-      ? drops.map((d) => `${RARITIES[PARTS[d.part].rarity].name} ${PARTS[d.part].name} ×${d.amount}`).join('  ·  ')
-      : 'no drops';
+    const list = drops.length ? drops.map((d) => `${PARTS[d.part].name} ×${d.amount} (${d.rarity})`).join('  ·  ') : 'no parts dropped';
     this.hud.showOverlay('VICTORY', `Spoils: ${list}`);
   }
 
@@ -666,6 +633,7 @@ export class Game {
   startFight(enemyId: string): void {
     this.currentEnemyId = enemyId;
     this.enemy.configure(enemyById(enemyId));
+    this.camCtl.enemySize = this.enemy.radius;
     this.hud.setEnemy(this.enemy.def.name);
     this.hub.hide();
     this.hud.setVisible(true);
@@ -675,9 +643,8 @@ export class Game {
   resetRound(next: boolean): void {
     if (next) this.round++;
     const L = this.profile.loadout();
-    this.player.applyGear(L.mods.hp, L.mods.iframes, L.moveset);
-    const weaponGear = this.profile.equipped.weapon ? gearById(this.profile.equipped.weapon) : undefined;
-    this.hud.setWeapon(weaponGear?.name ?? 'Iron Blade', L.moveset);
+    this.player.applyGear(L.mods.hp, L.mods.iframes);
+    this.player.setWeapon(L.wtype);
     this.roundState = 'fighting';
     this.restartT = 0;
     this.counterT = 0;
@@ -709,11 +676,6 @@ export class Game {
         dodgePhase: this.player.dodgePhase,
         invulnerable: this.player.invulnerable,
         attackPhase: this.player.attackPhase,
-        moveset: this.player.moveset,
-        comboStage: this.player.comboStage,
-        chargePhase: this.player.chargePhase,
-        chargeFrac: this.player.chargeFrac,
-        swingDamageMult: this.player.swingDamageMult,
       },
       enemy: {
         hp: this.enemy.hp,
@@ -744,6 +706,7 @@ export class Game {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mouseup', this.onMouseUp);
+    window.removeEventListener('touchmove', this.onTouchMove);
     window.removeEventListener('contextmenu', this.onContext);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('touchstart', this.onTouchStart);

@@ -62,17 +62,11 @@ export class Effects {
     this.push(mesh, 0.22, { scaleStart: 1, scaleEnd: 0.9, fadeCurve: (t) => 0.32 * (1 - t), ownsGeo: false });
   }
 
-  /** Player slash crescent in front of the player (parametrized per weapon). */
-  slash(
-    pos: THREE.Vector3,
-    rotY: number,
-    opts?: { size?: number; color?: number; life?: number; span?: number; tilt?: number }
-  ): void {
-    const size = opts?.size ?? 1;
-    const span = opts?.span ?? 2.2;
-    const geo = new THREE.RingGeometry(0.55 * size, 1.05 * size, 24, 1, -span / 2, span);
+  /** Player slash crescent in front of the player. */
+  slash(pos: THREE.Vector3, rotY: number, scale = 1, tilt = 0): void {
+    const geo = new THREE.RingGeometry(0.55 * scale, 1.05 * scale, 24, 1, -1.1, 2.2);
     const mat = new THREE.MeshBasicMaterial({
-      color: opts?.color ?? 0xffffff,
+      color: 0xffffff,
       transparent: true,
       opacity: 0.9,
       side: THREE.DoubleSide,
@@ -83,8 +77,9 @@ export class Effects {
     mesh.position.copy(pos);
     mesh.position.y = 1.05;
     mesh.rotation.x = -Math.PI / 2;
-    mesh.rotation.z = rotY - Math.PI / 2 + (opts?.tilt ?? 0);
-    this.push(mesh, opts?.life ?? 0.16, { scaleStart: 0.7, scaleEnd: 1.5, fadeCurve: (t) => 0.9 * (1 - t * t) });
+    mesh.rotation.z = rotY - Math.PI / 2;
+    mesh.rotation.y = tilt;
+    this.push(mesh, 0.16, { scaleStart: 0.7, scaleEnd: 1.5, fadeCurve: (t) => 0.9 * (1 - t * t) });
   }
 
   /** Expanding ground ring (shockwaves / perfect dodge ripple / slam). */
@@ -211,238 +206,161 @@ export class Effects {
   }
 }
 
-interface TelegraphLayer { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }
-interface TerminusLayer extends TelegraphLayer { dir: THREE.Vector3; length: number; base: THREE.Vector3 }
-
 /**
  * Telegraph indicators — persistent meshes controlled by the enemy attack state
- * (unlike one-shot Fx).
- *
- * READABILITY LAYERS (all ramp with windup progress p):
- *   1. fill      — the exact hitbox shape, color shifts orange -> deep red
- *   2. edge      — bright outline ring on the zone border (arc / circle)
- *   3. shrink    — a ring contracting from 1.6x radius onto the zone edge
- *                  ("the ring closes = the hit lands")
- *   4. terminus  — line attacks get a crossbar at the travel end point
- *   5. pulse     — circle attacks get a pulsing center dot on the target spot
- *   6. strobe    — final 20% of windup flashes fast: GET OUT NOW
+ * (unlike one-shot Fx). Opacity pulses ramp up with windup progress.
  */
 export class Telegraphs {
   private scene: THREE.Scene;
   private current: {
-    mesh: THREE.Mesh;
-    mat: THREE.MeshBasicMaterial;
+    group: THREE.Group;
+    fill: THREE.Mesh;
+    outline: THREE.Mesh;
+    base: THREE.Mesh;
+    mats: THREE.MeshBasicMaterial[];
     type: 'arc' | 'line' | 'circle';
-    radius: number;
-    // extra readability layers
-    edge?: TelegraphLayer;
-    shrink?: TelegraphLayer;
-    terminus?: TerminusLayer;
-    pulse?: TelegraphLayer;
   } | null = null;
-  private basePos = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
   }
 
-  private layer(color = 0xff2418, opacity = 0.5): TelegraphLayer {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
+  private mat(opacity: number): THREE.MeshBasicMaterial {
+    return new THREE.MeshBasicMaterial({
+      color: 0xffb020,
       transparent: true,
       opacity,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat);
-    return { mesh, mat };
   }
 
+  /**
+   * Clear windup telegraph: a bright OUTLINE at the exact final hitbox size, a faint BASE tint of the
+   * danger area, and an inner FILL that grows from the center/start to the full area as the windup
+   * progresses (amber -> red). When the fill reaches the outline the attack lands.
+   * Geometry is built in the XZ plane around the group origin, which sits on the attack origin.
+   */
   show(type: 'arc' | 'line' | 'circle', opts: { pos: THREE.Vector3; rotY: number; radius: number; arcSpanDeg?: number; length?: number; width?: number }): void {
     this.clear();
-    this.basePos = opts.pos.clone();
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xff8c42,
-      transparent: true,
-      opacity: 0.0,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    let mesh: THREE.Mesh;
+    const group = new THREE.Group();
+    const mFill = this.mat(0.5);
+    const mOut = this.mat(0.95);
+    const mBase = this.mat(0.14);
+    let fill: THREE.Mesh, outline: THREE.Mesh, base: THREE.Mesh;
+
     if (type === 'arc') {
       const span = ((opts.arcSpanDeg ?? 170) * Math.PI) / 180;
-      const geo = new THREE.RingGeometry(Math.max(opts.radius * 0.35, 0.2), opts.radius, 48, 1, -span / 2, span);
-      mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(opts.pos.x, 0.024, opts.pos.z);
-      mesh.rotation.x = -Math.PI / 2;
-      // flat XY->XZ with Rx(-90deg) maps local angle 0 to world +X; sector
-      // centered on heading requires a world-Y pre-rotation of (rotY - 90deg)
-      mesh.rotation.z = opts.rotY - Math.PI / 2;
+      // RingGeometry/CircleGeometry live in XY; rotate flat so local angle 0 -> world +X, sector centered on heading
+      const mk = (geo: THREE.BufferGeometry, m: THREE.Material) => {
+        const mesh = new THREE.Mesh(geo, m);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.rotation.z = opts.rotY - Math.PI / 2;
+        return mesh;
+      };
+      base = mk(new THREE.CircleGeometry(opts.radius, 48, -span / 2, span), mBase);
+      fill = mk(new THREE.CircleGeometry(opts.radius, 48, -span / 2, span), mFill);
+      outline = mk(new THREE.RingGeometry(opts.radius - 0.1, opts.radius, 48, 1, -span / 2, span), mOut);
+      // radial edges so the cone reads clearly
+      const edge = (sign: number) => {
+        const w = new THREE.Mesh(new THREE.PlaneGeometry(opts.radius, 0.08), mOut);
+        w.position.set(Math.cos(sign * span / 2) * opts.radius / 2, Math.sin(sign * span / 2) * opts.radius / 2, 0);
+        w.rotation.z = sign * span / 2;
+        outline.add(w);
+      };
+      edge(1);
+      edge(-1);
     } else if (type === 'line') {
-      const geo = new THREE.PlaneGeometry(opts.width ?? 1.3, (opts.length ?? 4) + (opts.radius ?? 1));
-      mesh = new THREE.Mesh(geo, mat);
-      // plane XY -> lay flat on ground, pointing along rotY
-      mesh.position.set(opts.pos.x, 0.024, opts.pos.z);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.rotation.z = opts.rotY + Math.PI;
-      // offset forward so the strip starts at the enemy
-      const fw = new THREE.Vector3(Math.sin(opts.rotY), 0, Math.cos(opts.rotY));
-      mesh.position.addScaledVector(fw, ((opts.length ?? 4) + (opts.radius ?? 1)) / 2 - 0.2);
+      const len = opts.length ?? 4;
+      const w = opts.width ?? 1.3;
+      const mk = (geo: THREE.BufferGeometry, m: THREE.Material) => {
+        geo.translate(0, len / 2, 0); // start at the origin, extend along local +Y
+        const mesh = new THREE.Mesh(geo, m);
+        mesh.rotation.x = -Math.PI / 2; // local +Y -> world -Z
+        return mesh;
+      };
+      base = mk(new THREE.PlaneGeometry(w, len), mBase);
+      fill = mk(new THREE.PlaneGeometry(w, len), mFill);
+      const o = new THREE.Group() as unknown as THREE.Mesh;
+      for (const sx of [-1, 1]) {
+        const g = new THREE.PlaneGeometry(0.1, len);
+        g.translate(sx * w / 2, len / 2, 0);
+        o.add(new THREE.Mesh(g, mOut));
+      }
+      const tipG = new THREE.PlaneGeometry(w + 0.1, 0.12);
+      tipG.translate(0, len, 0);
+      o.add(new THREE.Mesh(tipG, mOut));
+      o.rotation.x = -Math.PI / 2;
+      outline = o;
+      group.rotation.y = opts.rotY + Math.PI; // local -Z -> heading
     } else {
-      const geo = new THREE.RingGeometry(opts.radius - 0.09, opts.radius, 72);
-      mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(opts.pos.x, 0.024, opts.pos.z);
-      mesh.rotation.x = -Math.PI / 2;
-      const fillGeo = new THREE.CircleGeometry(opts.radius - 0.12, 72);
-      const fill = new THREE.Mesh(fillGeo, mat.clone());
-      fill.position.set(opts.pos.x, 0.022, opts.pos.z);
-      fill.rotation.x = -Math.PI / 2;
-      mesh.add(fill);
+      base = new THREE.Mesh(new THREE.CircleGeometry(opts.radius, 72), mBase);
+      fill = new THREE.Mesh(new THREE.CircleGeometry(opts.radius, 72), mFill);
+      outline = new THREE.Mesh(new THREE.RingGeometry(opts.radius - 0.12, opts.radius, 72), mOut);
+      for (const m of [base, fill, outline]) m.rotation.x = -Math.PI / 2;
+      // crosshair so a ground-target mark is unmistakable
+      const cross = new THREE.Group() as unknown as THREE.Mesh;
+      for (const a of [0, Math.PI / 2]) {
+        const bar = new THREE.Mesh(new THREE.PlaneGeometry(opts.radius * 2, 0.07), mOut);
+        bar.rotation.z = a;
+        cross.add(bar);
+      }
+      outline.add(cross);
     }
-    this.scene.add(mesh);
-
-    const radius = opts.radius;
-    const extras: NonNullable<Telegraphs['current']> = { mesh, mat, type, radius };
-
-    if (type === 'arc' || type === 'circle') {
-      // bright edge ring on the zone border
-      const edge = this.layer(0xff3b1e, 0.35);
-      edge.mesh = new THREE.Mesh(new THREE.RingGeometry(radius - 0.05, radius + 0.05, 72), edge.mat);
-      edge.mesh.position.set(opts.pos.x, 0.028, opts.pos.z);
-      edge.mesh.rotation.x = -Math.PI / 2;
-      this.scene.add(edge.mesh);
-      extras.edge = edge;
-
-      // contracting warning ring (closes onto the edge as the windup completes)
-      const shrink = this.layer(0xff5a2c, 0.4);
-      shrink.mesh = new THREE.Mesh(new THREE.RingGeometry(0.955, 1, 72), shrink.mat);
-      shrink.mesh.position.set(opts.pos.x, 0.026, opts.pos.z);
-      shrink.mesh.rotation.x = -Math.PI / 2;
-      this.scene.add(shrink.mesh);
-      extras.shrink = shrink;
-    }
-
-    if (type === 'line') {
-      // travel terminus: a crossbar where the strike will END
-      const terminus: TerminusLayer = { ...this.layer(0xff3b1e, 0.55), dir: new THREE.Vector3(0, 0, 1), length: 0, base: new THREE.Vector3() };
-      const w = (opts.width ?? 1.3) * 1.1;
-      terminus.mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.22), terminus.mat);
-      const dir = new THREE.Vector3(Math.sin(opts.rotY), 0, Math.cos(opts.rotY));
-      terminus.mesh.position.copy(opts.pos).addScaledVector(dir, (opts.length ?? 4) + (opts.radius ?? 1) * 0.4);
-      terminus.mesh.position.y = 0.03;
-      terminus.mesh.rotation.x = -Math.PI / 2;
-      terminus.mesh.rotation.z = opts.rotY + Math.PI;
-      this.scene.add(terminus.mesh);
-      terminus.dir = dir;
-      terminus.length = (opts.length ?? 4) + (opts.radius ?? 1) * 0.4;
-      terminus.base = opts.pos.clone();
-      extras.terminus = terminus;
-    }
-
-    if (type === 'circle') {
-      // pulsing center dot on the exact target spot
-      const pulse = this.layer(0xff2418, 0.8);
-      pulse.mesh = new THREE.Mesh(new THREE.CircleGeometry(0.28, 24), pulse.mat);
-      pulse.mesh.position.set(opts.pos.x, 0.03, opts.pos.z);
-      pulse.mesh.rotation.x = -Math.PI / 2;
-      this.scene.add(pulse.mesh);
-      extras.pulse = pulse;
-    }
-
-    this.current = extras;
+    base.position.y = 0.02;
+    fill.position.y = 0.03;
+    outline.position.y = 0.04;
+    group.add(base, fill, outline);
+    group.position.set(opts.pos.x, 0, opts.pos.z);
+    this.scene.add(group);
+    this.current = { group, fill, outline, base, mats: [mFill, mOut, mBase], type };
+    this.progress(0);
   }
 
-  /** Rotate an existing indicator (lunge re-aim during windup) without rebuilding geometry. */
-  setRotation(rotY: number, length: number, radius: number): void {
-    if (!this.current || this.current.type !== 'line') return;
-    this.current.mesh.rotation.z = rotY + Math.PI;
-    const fw = new THREE.Vector3(Math.sin(rotY), 0, Math.cos(rotY));
-    this.current.mesh.position.set(this.basePos.x, 0.024, this.basePos.z).addScaledVector(fw, (length + radius) / 2 - 0.2);
-    if (this.current.terminus) {
-      this.current.terminus.mesh.position.copy(this.basePos).addScaledVector(fw, this.current.terminus.length);
-      this.current.terminus.mesh.position.y = 0.03;
-      this.current.terminus.mesh.rotation.z = rotY + Math.PI;
-      this.current.terminus.dir = fw;
-    }
-  }
-
-  /** p = windup progress 0..1 — color shift, opacity ramp, contracting ring, strobe. */
+  /** p = windup progress 0..1 — fill grows, color shifts amber -> red, pulse speeds up near the end. */
   progress(p: number): void {
-    if (!this.current) return;
-    const t = performance.now() / 1000;
-    // pulse speeds up with progress; final 20% becomes a hard strobe
-    const pulse = 0.5 + 0.5 * Math.sin(t * (16 + 34 * p));
-    const strobe = p > 0.82 ? (0.5 + 0.5 * Math.sin(t * 55)) * p : 0;
+    const c = this.current;
+    if (!c) return;
+    const s = Math.max(0.02, p);
+    if (c.type === 'line') c.fill.scale.set(1, s, 1);
+    else c.fill.scale.set(s, s, 1);
+    const color = new THREE.Color(0xffb020).lerp(new THREE.Color(0xff1808), Math.min(1, p * 1.25));
+    const pulseRate = 6 + p * 22;
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 1000 * pulseRate);
+    const last = p > 0.82 ? 0.35 + 0.4 * pulse : 0; // final-moments strobe
+    c.mats[0].color.copy(color);
+    c.mats[1].color.copy(color);
+    c.mats[2].color.copy(color);
+    c.mats[0].opacity = 0.32 + 0.3 * p + last * 0.4;
+    c.mats[1].opacity = 0.7 + 0.25 * pulse;
+    c.mats[2].opacity = 0.12 + 0.1 * p;
+  }
 
-    // 1. fill: orange -> deep red, brighter with progress
-    const col = new THREE.Color(0xff8c42).lerp(new THREE.Color(0xff1414), Math.min(1, p * 1.25));
-    this.current.mat.color.copy(col);
-    this.current.mat.opacity = 0.07 + 0.3 * p + 0.1 * p * pulse + 0.18 * strobe;
-
-    // 2. edge ring
-    if (this.current.edge) {
-      this.current.edge.mat.color.copy(col);
-      this.current.edge.mat.opacity = 0.3 + 0.55 * p + 0.25 * strobe;
-    }
-
-    // 3. contracting warning ring: 1.62x -> 1.0x radius
-    if (this.current.shrink) {
-      const r = this.current.radius * (1.62 - 0.62 * Math.min(1, p * 1.05));
-      this.current.shrink.mesh.scale.setScalar(r);
-      this.current.shrink.mat.color.copy(col);
-      this.current.shrink.mat.opacity = (0.22 + 0.5 * p) * (0.55 + 0.45 * pulse) + 0.3 * strobe;
-    }
-
-    // 4. line terminus crossbar
-    if (this.current.terminus) {
-      this.current.terminus.mat.color.copy(col);
-      this.current.terminus.mat.opacity = 0.35 + 0.5 * p + 0.3 * strobe;
-    }
-
-    // 5. circle center pulse dot
-    if (this.current.pulse) {
-      this.current.pulse.mat.color.copy(col);
-      this.current.pulse.mat.opacity = (0.45 + 0.5 * pulse) * (0.4 + 0.6 * p) + 0.3 * strobe;
-      this.current.pulse.mesh.scale.setScalar(0.7 + 0.5 * pulse * (0.3 + p));
+  /** Flash white-hot at the execution moment; the caller clears it shortly after. */
+  flash(): void {
+    const c = this.current;
+    if (!c) return;
+    c.fill.scale.set(1, 1, 1);
+    for (const m of c.mats) {
+      m.color.setHex(0xffe8d8);
+      m.opacity = 0.95;
     }
   }
 
-  /** Flash at execution moment, then the caller clears it. */
-  flash(): void {
-    if (!this.current) return;
-    this.current.mat.opacity = 0.95;
-    this.current.mat.color.setHex(0xff6a50);
-    if (this.current.edge) {
-      this.current.edge.mat.opacity = 0.95;
-      this.current.edge.mat.color.setHex(0xff6a50);
-    }
-    if (this.current.shrink) {
-      this.current.shrink.mat.opacity = 0.9;
-      this.current.shrink.mesh.scale.setScalar(this.current.radius);
-    }
-    if (this.current.terminus) this.current.terminus.mat.opacity = 0.95;
-    if (this.current.pulse) this.current.pulse.mat.opacity = 0.95;
+  /** Kept for API compatibility (aim no longer tracks — it is locked at windup start). */
+  setRotation(): void {
+    /* aim is locked */
   }
 
   clear(): void {
     if (!this.current) return;
-    const meshes: THREE.Object3D[] = [this.current.mesh];
-    if (this.current.edge) meshes.push(this.current.edge.mesh);
-    if (this.current.shrink) meshes.push(this.current.shrink.mesh);
-    if (this.current.terminus) meshes.push(this.current.terminus.mesh);
-    if (this.current.pulse) meshes.push(this.current.pulse.mesh);
-    for (const m of meshes) {
-      this.scene.remove(m);
-      m.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        if (mesh.geometry) mesh.geometry.dispose();
-        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-        if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-        else if (mat) mat.dispose();
-      });
-    }
+    this.scene.remove(this.current.group);
+    this.current.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+    });
+    for (const m of this.current.mats) m.dispose();
     this.current = null;
   }
 

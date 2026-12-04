@@ -3,81 +3,53 @@
  * All values are seconds / meters / raw damage units unless noted.
  * The debug panel (backquote `) mutates this object live at runtime.
  */
-import type { MovesetId } from './data';
 
 export type Vec2 = { x: number; z: number };
 
-export type AttackDef = {
-  name: string;
-  windup: number;
-  active: number;
-  recovery: number;
-  damage: number;
-  staggerDamage: number;
-  range: number;
-  telegraph: 'arc' | 'line' | 'circle';
-  hitbox: 'arc' | 'line' | 'circle';
-  // lunge-only
-  lungeSpeed?: number;
-  lungeMaxDistance?: number;
-  lockAimAt?: number;
-  // sweep-only
-  arcSpanDeg?: number;
-  // slam-only: fraction of `active` spent airborne before impact
-  leapFrac?: number;
-  // decision gates
-  minRange: number;
-  maxRange: number;
-  weight: number;
-};
+export type HitShape = 'arc' | 'line' | 'circle';
+export type AttackId = string;
 
-export type AttackId = 'sweep' | 'lunge' | 'slam';
-
+/**
+ * One monster attack. Every attack LOCKS ITS AIM when the windup (red glow) starts:
+ * the arc heading, dash direction or target circle is fixed on the player's position
+ * at that instant and never tracks afterwards — so it is always dodgeable.
+ */
 export interface AttackConfig {
   name: string;
   windup: number;
   active: number;
   recovery: number;
   damage: number;
-  staggerDamage: number;
+  /** arc: sector radius · line: hit radius around the moving tip · circle: AoE radius */
   range: number;
-  telegraph: 'arc' | 'line' | 'circle';
-  hitbox: 'arc' | 'line' | 'circle';
+  telegraph: HitShape;
+  hitbox: HitShape;
+  arcSpanDeg?: number;
+  /** line: tip speed (m/s) and reach */
   lungeSpeed?: number;
   lungeMaxDistance?: number;
-  lockAimAt?: number;
-  arcSpanDeg?: number;
-  leapFrac?: number;
+  /** line: does the monster itself travel along the line? (default true) */
+  moveSelf?: boolean;
+  /** line: extra reach of the weapon tip ahead of the body nose (e.g. a scorpion tail), metres */
+  tipOffset?: number;
+  /** line: dash exactly to the locked player position (+ overshoot), capped by lungeMaxDistance */
+  dashToTarget?: boolean;
+  /** circle: centered on the monster (default) or on the locked player position */
+  center?: 'self' | 'target';
+  /** monster sinks into the ground during windup and erupts at the locked target (needs center:'target') */
+  burrow?: boolean;
+  /** follow-up attack executed right after this one (aim re-locks on the player) */
+  chain?: { to: AttackId; chance: number; windup: number };
+  /** false = only reachable through a chain */
+  selectable?: boolean;
+  /** decision gates (distance monster -> player when choosing) */
   minRange: number;
   maxRange: number;
-  weight: number;
-}
-
-/** Per-moveset player attack timing. Weapon `damage` is per hit; combos/charge scale it. */
-export interface MovesetConfig {
-  name: string;
-  windup: number;
-  active: number;
-  recovery: number;
-  /** Stagger buildup per hit at charge/combo multiplier 1. */
-  staggerDamage: number;
-  /** Melee reach, center-to-center (enemy radius added at test time). */
-  range: number;
-  /** Small forward drift while the swing is active. */
-  lungeStep: number;
-  /** How long a queued attack survives in the input buffer. */
-  inputBuffer: number;
-  /** Base speed of the auto step-in toward the enemy (m/s). */
-  autoStepSpeed: number;
-  /** DAGGERS: chain window after a swing to advance the combo stage. */
-  combo?: { window: number; stageMult: number[]; finisherStagger: number };
-  /** GREATSWORD: hold-to-charge a big hit. */
-  charge?: { min: number; max: number; maxMult: number; maxStaggerMult: number; rangeBonus: number };
 }
 
 export const CONFIG = {
   meta: {
-    version: '1.1.0',
+    version: '1.0.0',
     fixedClampDt: 1 / 20, // max sim step per frame (s)
   },
 
@@ -111,48 +83,10 @@ export const CONFIG = {
     capsuleHeight: 1.75,
     maxHp: 100,
     faceLerp: 10,
-    /**
-     * Per-moveset basic attack (LMB). Three phases like enemy attacks.
-     * sword = balanced single hits; daggers = very fast 3-hit combos;
-     * greatsword = slow, heavy, hold LMB to charge a big hit.
-     */
-    movesets: {
-      sword: {
-        name: 'Sword',
-        windup: 0.08,
-        active: 0.11,
-        recovery: 0.34,
-        staggerDamage: 12,
-        range: 2.45,
-        lungeStep: 0.55,
-        inputBuffer: 0.16,
-        autoStepSpeed: 7.5,
-      },
-      daggers: {
-        name: 'Daggers',
-        windup: 0.05,
-        active: 0.07,
-        recovery: 0.15,
-        staggerDamage: 5,
-        range: 2.25,
-        lungeStep: 0.3,
-        inputBuffer: 0.3,
-        autoStepSpeed: 9,
-        combo: { window: 0.7, stageMult: [1, 1, 1.9], finisherStagger: 3 },
-      },
-      greatsword: {
-        name: 'Great Sword',
-        windup: 0.19,
-        active: 0.13,
-        recovery: 0.5,
-        staggerDamage: 26,
-        range: 2.95,
-        lungeStep: 0.5,
-        inputBuffer: 0.18,
-        autoStepSpeed: 6.5,
-        charge: { min: 0.18, max: 1.15, maxMult: 2.3, maxStaggerMult: 2.2, rangeBonus: 0.8 },
-      },
-    } satisfies Record<MovesetId, MovesetConfig>,
+    // attack timings / damage come from the equipped weapon class (see WEAPON_CLASSES in data.ts)
+    attackInputBuffer: 0.16, // seconds an early attack press is remembered
+    /** Pressing attack when out of reach: the player dashes in to hit range first. */
+    approach: { speed: 22, maxTime: 0.42, stopMargin: 0.3 },
     /** Directional dodge (WASD). Startup -> active(i-frames) -> recovery. */
     dodge: {
       startup: 0.07,
@@ -165,13 +99,17 @@ export const CONFIG = {
   },
 
   enemy: {
-    radius: 0.62,
+    radius: 0.62, // default only — each monster def sets its own
     capsuleHeight: 2.1,
     maxHp: 120, // default only — each enemy def overrides it
     moveSpeed: 2.6,
     strafeSpeed: 1.9,
     turnLerp: 6.5,
-    // cadence + spacing live on each EnemyDef.ai (data.ts)
+    preferredMin: 4.0, // defaults — each monster overrides in EnemyDef.ai
+    preferredMax: 5.6,
+    observeMin: 0.45, // observation pause after recovery (s)
+    observeMax: 1.0,
+    minPauseBetweenAttacks: 0.9, // never attacks continuously
   },
 
   /**
@@ -191,58 +129,56 @@ export const CONFIG = {
     },
   },
 
-  /**
-   * The three enemy attack patterns — data driven, never hardcoded in the AI.
-   * ALL attacks aim at where the player stood when the windup (red glow)
-   * started; nothing tracks a moving player.
-   */
+  /** Attack library — each monster picks from this by id (see EnemyDef.attacks in data.ts). */
   attacks: {
-    sweep: {
-      name: 'Horizontal Sweep',
-      windup: 0.85,
-      active: 0.16,
-      recovery: 0.95,
-      damage: 12,
-      staggerDamage: 0,
-      range: 3.3, // hitbox arc radius
-      arcSpanDeg: 175, // hitbox arc width
-      telegraph: 'arc' as const,
-      hitbox: 'arc' as const,
-      minRange: 0,
-      maxRange: 4.4,
-      weight: 1.0,
+    // ---- Fangmaw (wolf): fast, short windups
+    snap: {
+      name: 'Snap', windup: 0.5, active: 0.12, recovery: 0.55, damage: 9, range: 2.7, arcSpanDeg: 85,
+      telegraph: 'arc', hitbox: 'arc', minRange: 0, maxRange: 3.4,
     },
-    lunge: {
-      name: 'Forward Strike',
-      windup: 1.05,
-      active: 0.3,
-      recovery: 1.1,
-      damage: 16,
-      staggerDamage: 0,
-      range: 1.25, // hitbox circle radius around lunge nose
-      telegraph: 'line' as const,
-      hitbox: 'line' as const,
-      lungeSpeed: 10.5,
-      lungeMaxDistance: 3.6,
-      lockAimAt: 1.0, // aim fully locked from windup start (attacks target the captured spot)
-      minRange: 3.2,
-      maxRange: 9.5,
-      weight: 1.0,
+    pounce: {
+      name: 'Pounce', windup: 0.8, active: 0.4, recovery: 1.0, damage: 14, range: 1.0,
+      telegraph: 'line', hitbox: 'line', lungeSpeed: 19, lungeMaxDistance: 8.5, dashToTarget: true,
+      minRange: 3.8, maxRange: 11,
+    },
+    rend: {
+      name: 'Rending Claws', windup: 0.55, active: 0.12, recovery: 0.4, damage: 8, range: 2.9, arcSpanDeg: 130,
+      telegraph: 'arc', hitbox: 'arc', chain: { to: 'rend_b', chance: 0.85, windup: 0.34 }, minRange: 0, maxRange: 3.4,
+    },
+    rend_b: {
+      name: 'Rending Claws II', windup: 0.34, active: 0.14, recovery: 0.95, damage: 12, range: 3.1, arcSpanDeg: 150,
+      telegraph: 'arc', hitbox: 'arc', selectable: false, minRange: 0, maxRange: 4,
+    },
+    // ---- Rockhide Golem: huge, slow, brutal
+    hammer: {
+      name: 'Hammer Fist', windup: 1.3, active: 0.2, recovery: 1.35, damage: 24, range: 4.3, arcSpanDeg: 110,
+      telegraph: 'arc', hitbox: 'arc', chain: { to: 'backhand', chance: 0.3, windup: 0.75 }, minRange: 0, maxRange: 5.2,
+    },
+    backhand: {
+      name: 'Backhand', windup: 0.75, active: 0.18, recovery: 1.7, damage: 18, range: 3.9, arcSpanDeg: 180,
+      telegraph: 'arc', hitbox: 'arc', selectable: false, minRange: 0, maxRange: 5,
     },
     slam: {
-      name: 'Leap Slam',
-      windup: 1.3,
-      active: 0.66,
-      recovery: 1.7,
-      damage: 22,
-      staggerDamage: 0,
-      range: 4.15, // AoE radius centered where the player STOOD (leap landing point)
-      telegraph: 'circle' as const,
-      hitbox: 'circle' as const,
-      leapFrac: 0.58, // fraction of `active` spent airborne before the impact window
-      minRange: 0,
-      maxRange: 5.2,
-      weight: 1.0,
+      name: 'Ground Slam', windup: 1.5, active: 0.2, recovery: 1.8, damage: 26, range: 4.7,
+      telegraph: 'circle', hitbox: 'circle', minRange: 0, maxRange: 5.6,
+    },
+    boulder: {
+      name: 'Boulder Toss', windup: 1.55, active: 0.22, recovery: 1.3, damage: 20, range: 2.4,
+      telegraph: 'circle', hitbox: 'circle', center: 'target', minRange: 4.5, maxRange: 14,
+    },
+    // ---- Venomtail Scorpion: reach and ambush
+    pinch: {
+      name: 'Claw Pinch', windup: 0.6, active: 0.12, recovery: 0.8, damage: 11, range: 3.3, arcSpanDeg: 100,
+      telegraph: 'arc', hitbox: 'arc', minRange: 0, maxRange: 3.9,
+    },
+    stinger: {
+      name: 'Tail Stinger', windup: 0.85, active: 0.25, recovery: 1.15, damage: 15, range: 0.75,
+      telegraph: 'line', hitbox: 'line', lungeSpeed: 24, lungeMaxDistance: 3.4, dashToTarget: true, tipOffset: 0.9,
+      minRange: 1.5, maxRange: 6.4,
+    },
+    burrow: {
+      name: 'Burrow Ambush', windup: 1.25, active: 0.22, recovery: 1.2, damage: 18, range: 2.7,
+      telegraph: 'circle', hitbox: 'circle', center: 'target', burrow: true, minRange: 4, maxRange: 13,
     },
   } satisfies Record<string, AttackConfig>,
 
@@ -272,9 +208,4 @@ export const CONFIG = {
 
 export type MutableConfig = typeof CONFIG;
 
-export const ATTACK_IDS: AttackId[] = ['sweep', 'lunge', 'slam'];
-
-/** Typed per-moveset lookup (the literal CONFIG type narrows unions). */
-export function movesetConfig(id: MovesetId): MovesetConfig {
-  return CONFIG.player.movesets[id];
-}
+export const ATTACK_IDS: AttackId[] = Object.keys(CONFIG.attacks);

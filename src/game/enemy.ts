@@ -1,50 +1,51 @@
 /**
  * Enemy AI + entity.
  *
- * State machine:
- *   IDLE (observation) -> POSITION -> WINDUP -> ACTIVE -> RECOVERY -> IDLE ...
- *   any attack state -> STAGGERED (interrupt) -> IDLE
+ * State machine: IDLE (observe) -> POSITION -> WINDUP -> ACTIVE -> RECOVERY -> IDLE
+ *                any attack state -> STAGGERED / PARALYZED (interrupt) -> IDLE
  *
- * TARGETING RULE (v2): when the windup starts — the moment the red glow and
- * the telegraph fire — the player's position is CAPTURED. Every attack aims
- * at that captured spot and NEVER tracks a moving player:
- *   sweep: arc faces the captured spot (heading locked at windup start)
- *   lunge: travels exactly to (a little past) the captured spot
- *   slam:  the enemy LEAPS onto the captured spot; the AoE lands there
+ * KEY RULE: the instant WINDUP starts (the red glow fires) the monster LOCKS ITS AIM on the
+ * player's position at that moment — arc heading, dash direction, or ground target circle.
+ * Nothing tracks afterwards, so every attack is a committed, dodgeable strike at "where you were".
  *
- * Visuals are delegated to the per-monster rigs in monsters.ts (Sentinel
- * construct, Berserker beast, Colossus golem). Attack behavior is driven by
- * CONFIG.attacks definitions; AI cadence by EnemyDef.ai.
+ * Attack choice is data driven (EnemyDef.attacks -> CONFIG.attacks) and context aware:
+ * distance windows, no-repeat memory, punishing a player who is mid-swing or mid-recovery,
+ * chained follow-ups, per-monster movement style and an enraged phase below 40% HP.
  */
 import * as THREE from 'three';
 import { CONFIG, type AttackId, type AttackConfig } from './config';
 import type { Telegraphs } from './effects';
 import type { AudioEngine } from './audio';
 import { ENEMIES, type EnemyDef, type Ailments, type AilmentType } from './data';
-import { buildMonsterRig, type MonsterRig } from './monsters';
+import { buildRig, type Rig, type RigPose } from './creatures';
 
 export type EnemyState = 'idle' | 'position' | 'windup' | 'active' | 'recovery' | 'staggered' | 'paralyzed' | 'dead';
 
 export interface HitboxSample {
   type: 'arc' | 'line' | 'circle';
   attackId: AttackId;
-  // arc
   cx?: number;
   cz?: number;
   heading?: number;
   radius?: number;
   spanHalf?: number;
-  // line (swept segment)
   ax?: number;
   az?: number;
   bx?: number;
   bz?: number;
 }
 
+/** What the AI is allowed to know about the player. */
+export interface PlayerCtx {
+  attacking: boolean; // mid-swing / charging
+  vulnerable: boolean; // in recovery of a dodge or attack
+}
+
 export class Enemy {
   group = new THREE.Group();
   pos = new THREE.Vector3(0, 0, 5.5);
-  heading = 0; // facing yaw
+  heading = 0;
+  radius = CONFIG.enemy.radius;
 
   hp = CONFIG.enemy.maxHp;
   maxHp = CONFIG.enemy.maxHp;
@@ -56,30 +57,27 @@ export class Enemy {
   // current attack instance
   attackId: AttackId | null = null;
   attackDef: AttackConfig | null = null;
-  attackT = 0; // time inside current attack phase
-  attackResolved = false; // hit or perfect-dodge already registered this attack
+  attackT = 0;
+  attackResolved = false;
   perfectDodged = false;
+  /** Direction locked when the windup began. */
   aimDir = new THREE.Vector3(0, 0, -1);
+  /** Player position locked when the windup began (target circles / dashes). */
+  lockedTarget = new THREE.Vector3();
+  private aimHeading = 0;
+  private activeDur = 0.2;
+  private dashDist = 0;
+  private chainWindup: number | null = null;
   lungeTraveled = 0;
-  /** Total distance this lunge will travel (set at windup start from the captured spot). */
-  lungeTravel = 3.6;
-  /** Lunge swept-segment endpoints for the CURRENT frame's hitbox (a -> b). */
   hbA = new THREE.Vector3();
   hbB = new THREE.Vector3();
+  /** True while underground (burrow): cannot be hit or collided with. */
+  burrowed = false;
+  private burrowP = 0;
 
-  /** Where the player STOOD when the windup (red glow) fired. All attacks aim here. */
-  targetPos = new THREE.Vector3(0, 0, 0);
-  /** Slam leap: start / landing point and landing flag. */
-  private leapStart = new THREE.Vector3();
-  leapTarget = new THREE.Vector3();
-  private leapLanded = false;
-  /** True on the single frame the slam lands (game uses it for impact FX). */
-  landedThisFrame = false;
-
-  // definition (stats / thresholds for the current opponent)
   def: EnemyDef = ENEMIES[0];
+  private rig: Rig;
 
-  // ailments — buildup lives on the enemy, values live on the weapon
   buildups: Ailments = { poison: 0, paralysis: 0, stagger: 0 };
   lastHitAt = -999;
   staggerT = 0;
@@ -95,64 +93,54 @@ export class Enemy {
   threshold(t: AilmentType): number {
     return this.def.thresholds[t] * CONFIG.ailments.thresholdMult;
   }
+  get enraged(): boolean {
+    return !this.dead && this.hp / this.maxHp < 0.4;
+  }
 
-  // cadence / observation
-  nextAttackAllowedAt = 0; // sim-time gate
+  // cadence
+  nextAttackAllowedAt = 0;
   observeDur = 1.0;
   strafeSign = Math.random() < 0.5 ? 1 : -1;
   strafeTimer = 0;
-
-  // telegraph glow 0..1
+  private lastAttacks: AttackId[] = [];
+  private moveSpeedNow = 0;
   private glow = 0;
 
-  // rig (monsters.ts) + bookkeeping
-  private rig: MonsterRig;
-  private rigId = '';
-  private scene: THREE.Scene;
-  private prevPos = new THREE.Vector3();
-  private move01 = 0;
-
   constructor(
-    scene: THREE.Scene,
+    private scene: THREE.Scene,
     private telegraphs: Telegraphs,
     private audio: AudioEngine,
     private simNow: () => number
   ) {
-    this.scene = scene;
-    this.rig = buildMonsterRig(ENEMIES[0], scene);
-    this.group = this.rig.group;
-    this.rigId = ENEMIES[0].id;
-    this.group.position.set(this.pos.x, CONFIG.enemy.capsuleHeight / 2, this.pos.z);
+    this.rig = buildRig('wolf', 0x4a423b, 0xff3a18);
+    this.group.add(this.rig.root);
+    scene.add(this.group);
   }
 
-  /** Apply an enemy definition (stats, rig, size). Call before reset(). */
+  /** Apply an enemy definition: stats + a fresh model. Call before reset(). */
   configure(def: EnemyDef): void {
     this.def = def;
-    if (def.id !== this.rigId) {
-      this.rig.dispose(this.scene);
-      this.rig = buildMonsterRig(def, this.scene);
-      this.group = this.rig.group;
-      this.rigId = def.id;
-    }
     this.maxHp = def.maxHp;
-    this.group.scale.setScalar(def.visualScale);
+    this.radius = def.radius;
+    this.group.remove(this.rig.root);
+    this.rig.dispose();
+    this.rig = buildRig(def.model, def.color, def.glow);
+    this.group.add(this.rig.root);
+    this.lastAttacks = [];
   }
-
-  // ---------------- state machine ----------------
 
   private setState(s: EnemyState): void {
     this.state = s;
     this.stateT = 0;
   }
 
-  update(dt: number, playerPos: THREE.Vector3): void {
-    this.landedThisFrame = false;
+  // ================================================================ update
 
+  update(dt: number, playerPos: THREE.Vector3, ctx: PlayerCtx = { attacking: false, vulnerable: false }): void {
     if (this.dead) {
-      this.stateT += dt;
-      this.group.rotation.x = THREE.MathUtils.lerp(this.group.rotation.x, Math.PI / 2.4, Math.min(1, dt * 2.4));
-      this.rig.setGlow(Math.max(0, 0.8 - this.stateT * 1.2), this.def.glow);
-      this.driveRig(dt, 'dead');
+      this.group.rotation.z = THREE.MathUtils.lerp(this.group.rotation.z, 1.35, Math.min(1, dt * 2.2));
+      this.group.position.y = THREE.MathUtils.lerp(this.group.position.y, -0.15, Math.min(1, dt * 2));
+      this.animate(dt, 0);
       return;
     }
 
@@ -161,33 +149,41 @@ export class Enemy {
     this.updatePoison(dt);
     if (this.dead) return;
 
+    const ai = this.def.ai;
+    const rage = this.enraged ? 1.18 : 1;
+    let moving = 0;
+
     switch (this.state) {
       case 'idle': {
-        this.faceToward(playerPos, dt, 4);
-        // observation pause — never attacks continuously
-        if (this.stateT >= this.observeDur) this.setState('position');
+        this.faceToward(playerPos, dt, 5);
+        // punish: a player swinging / recovering up close shortens the observation pause
+        const close = this.distTo(playerPos) < 5.2;
+        const skip = (ctx.attacking || ctx.vulnerable) && close && now >= this.nextAttackAllowedAt;
+        if (this.stateT >= this.observeDur || skip) this.setState('position');
+        // keep drifting in the preferred band instead of standing still
+        moving = this.movePositionally(dt, playerPos, 0.6, rage);
         break;
       }
 
       case 'position': {
         this.faceToward(playerPos, dt, CONFIG.enemy.turnLerp);
-        this.movePositionally(dt, playerPos);
-        // attack when cadence allows AND some attack is in range
+        moving = this.movePositionally(dt, playerPos, 1, rage);
         if (now >= this.nextAttackAllowedAt) {
-          const d = this.distTo(playerPos);
-          const pick = this.chooseAttack(d);
+          const pick = this.chooseAttack(this.distTo(playerPos), ctx);
           if (pick) this.startAttack(pick, playerPos);
         }
-        // safety: don't camp in position forever
         if (this.stateT > 6) this.setState('idle');
         break;
       }
 
       case 'windup': {
-        // Aim is LOCKED at the captured spot from the moment the glow fired.
         const def = this.attackDef!;
+        // AIM IS LOCKED: only turn toward the locked heading (never toward the live player)
+        this.turnToHeading(this.aimHeading, dt, 14);
         this.attackT += dt;
         this.updateTelegraph(def);
+        if (def.burrow) this.burrowP = Math.min(1, this.attackT / (this.effWindup(def) * 0.7));
+        this.burrowed = !!def.burrow && this.burrowP > 0.85;
         if (this.attackT >= this.effWindup(def)) this.enterActive();
         break;
       }
@@ -196,19 +192,21 @@ export class Enemy {
         const def = this.attackDef!;
         this.attackT += dt;
         this.executeActive(dt, def);
-        if (this.attackT >= def.active) this.enterRecovery();
+        if (this.attackT >= this.activeDur) this.enterRecovery(playerPos);
         break;
       }
 
       case 'recovery': {
         this.attackT += dt;
         const def = this.attackDef!;
-        // longer recovery for heavier attacks comes from the data itself
+        if (def.burrow) this.burrowP = Math.max(0, this.burrowP - dt * 4);
         if (this.attackT >= def.recovery) {
-          this.observeDur = THREE.MathUtils.lerp(this.def.ai.observeMin, this.def.ai.observeMax, Math.random());
-          this.nextAttackAllowedAt = now + this.def.ai.minPause * 0.4;
+          this.observeDur = THREE.MathUtils.lerp(ai.observeMin, ai.observeMax, Math.random()) / rage;
+          this.nextAttackAllowedAt = now + ai.pause * 0.3;
           this.attackId = null;
           this.attackDef = null;
+          this.burrowP = 0;
+          this.burrowed = false;
           this.setState('idle');
         }
         break;
@@ -238,13 +236,13 @@ export class Enemy {
     }
 
     this.clampToArena();
-    this.updateMoveSpeed(dt);
-    this.animate(dt);
+    this.animate(dt, moving);
     this.syncMesh();
   }
 
-  private effWindup(def: AttackConfig): number {
-    return def.windup * CONFIG.tuning.windupMult * this.def.windupMult;
+  effWindup(def: AttackConfig): number {
+    const base = this.chainWindup ?? def.windup;
+    return base * CONFIG.tuning.windupMult * this.def.windupMult * (this.enraged ? 0.9 : 1);
   }
 
   private distTo(p: THREE.Vector3): number {
@@ -252,7 +250,10 @@ export class Enemy {
   }
 
   private faceToward(p: THREE.Vector3, dt: number, lerp: number): void {
-    const target = Math.atan2(p.x - this.pos.x, p.z - this.pos.z);
+    this.turnToHeading(Math.atan2(p.x - this.pos.x, p.z - this.pos.z), dt, lerp);
+  }
+
+  private turnToHeading(target: number, dt: number, lerp: number): void {
     const k = 1 - Math.exp(-lerp * dt);
     let d = target - this.heading;
     while (d > Math.PI) d -= Math.PI * 2;
@@ -260,80 +261,85 @@ export class Enemy {
     this.heading += d * k;
   }
 
-  /** Weighted choice among attacks whose [minRange,maxRange] covers current distance. */
-  private chooseAttack(d: number): AttackId | null {
-    const entries = (Object.keys(CONFIG.attacks) as AttackId[])
-      .map((id) => ({ id, def: CONFIG.attacks[id] }))
-      .filter((e) => d >= e.def.minRange && d <= e.def.maxRange);
+  // ================================================================ attack choice
+
+  /**
+   * Weighted choice among attacks whose distance window covers the player, with memory
+   * (no spamming), punish bonuses for quick attacks and an enraged bias to the big ones.
+   */
+  private chooseAttack(d: number, ctx: PlayerCtx): AttackId | null {
+    const entries: { id: AttackId; w: number }[] = [];
+    for (const a of this.def.attacks) {
+      const def = CONFIG.attacks[a.id as keyof typeof CONFIG.attacks] as AttackConfig | undefined;
+      if (!def || def.selectable === false) continue;
+      const reach = def.maxRange * this.def.rangeMult;
+      if (d < def.minRange || d > reach) continue;
+      let w = a.weight;
+      if (this.lastAttacks[0] === a.id) w *= 0.3;
+      if (this.lastAttacks[0] === a.id && this.lastAttacks[1] === a.id) w *= 0.1;
+      const quick = def.windup < 0.7;
+      if (quick && (ctx.vulnerable || ctx.attacking)) w *= 2.2; // punish
+      if (!quick && ctx.vulnerable) w *= 1.3;
+      if (this.enraged && !quick) w *= 1.25;
+      entries.push({ id: a.id, w });
+    }
     if (entries.length === 0) return null;
-    const total = entries.reduce((s, e) => s + e.def.weight, 0);
+    const total = entries.reduce((s, e) => s + e.w, 0);
     let r = Math.random() * total;
     for (const e of entries) {
-      r -= e.def.weight;
+      r -= e.w;
       if (r <= 0) return e.id;
     }
     return entries[entries.length - 1].id;
   }
 
-  /**
-   * Windup starts -> the red glow fires -> CAPTURE the player position.
-   * Everything (aim, lunge length, slam landing point, telegraph) is derived
-   * from this captured spot. Nothing tracks a moving player.
-   */
-  private startAttack(id: AttackId, playerPos: THREE.Vector3): void {
+  private startAttack(id: AttackId, playerPos: THREE.Vector3, chainWindup: number | null = null): void {
+    const base = CONFIG.attacks[id as keyof typeof CONFIG.attacks] as AttackConfig;
     this.attackId = id;
-    this.attackDef = { ...CONFIG.attacks[id] } as AttackConfig;
-    const def = this.attackDef;
-    // per-enemy reach (telegraph + hitbox both read the copied def)
-    def.range *= this.def.rangeMult;
-    if (def.lungeMaxDistance) def.lungeMaxDistance *= this.def.rangeMult;
+    this.attackDef = { ...base };
+    this.attackDef.range *= base.hitbox === 'line' ? 1 : this.def.rangeMult;
+    if (this.attackDef.lungeMaxDistance) this.attackDef.lungeMaxDistance *= this.def.rangeMult;
+    this.chainWindup = chainWindup;
     this.attackT = 0;
     this.attackResolved = false;
     this.perfectDodged = false;
     this.lungeTraveled = 0;
-    this.leapLanded = false;
-    this.landedThisFrame = false;
 
-    // ---- capture: where the player is RIGHT NOW (the red-glow moment) ----
-    this.targetPos.set(playerPos.x, 0, playerPos.z);
+    // ---------- LOCK: where the player is RIGHT NOW (when the red glow fires) ----------
+    this.lockedTarget.set(playerPos.x, 0, playerPos.z);
+    const dir = new THREE.Vector3(playerPos.x - this.pos.x, 0, playerPos.z - this.pos.z);
+    if (dir.lengthSq() < 0.0001) dir.set(Math.sin(this.heading), 0, Math.cos(this.heading));
+    dir.normalize();
+    this.aimDir.copy(dir);
+    this.aimHeading = Math.atan2(dir.x, dir.z);
 
-    // aim fully at the captured spot
-    const to = new THREE.Vector3(this.targetPos.x - this.pos.x, 0, this.targetPos.z - this.pos.z);
-    if (to.lengthSq() > 0.0001) this.aimDir.copy(to).normalize();
-    this.heading = Math.atan2(this.aimDir.x, this.aimDir.z);
-
+    const def = this.attackDef;
+    this.dashDist = 0;
+    this.activeDur = def.active;
     if (def.hitbox === 'line') {
-      // travel exactly to the captured spot (plus a small buffer so the nose
-      // passes through where the player stood)
-      const dist = this.distTo(this.targetPos);
-      this.lungeTravel = Math.min(def.lungeMaxDistance ?? 3.6, dist + 1.1);
-    } else if (def.hitbox === 'circle') {
-      // leap target = the captured spot, clamped inside the arena
-      this.leapTarget.copy(this.targetPos);
-      const maxR = CONFIG.arena.radius - CONFIG.enemy.radius * this.def.visualScale - 0.25;
-      const d = Math.hypot(this.leapTarget.x, this.leapTarget.z);
-      if (d > maxR) this.leapTarget.multiplyScalar(maxR / d);
-      this.leapStart.copy(this.pos);
+      const speed = (def.lungeSpeed ?? 10) * CONFIG.tuning.enemySpeedMult * this.def.speedMult;
+      const maxD = def.lungeMaxDistance ?? 3.5;
+      const toTarget = this.distTo(playerPos);
+      const lead = this.radius + 0.35 + (def.tipOffset ?? 0); // body nose + weapon tip ahead of the centre
+      // dash far enough that the tip sweeps past the locked player position (overshoot 1.2 m)
+      this.dashDist = def.dashToTarget ? Math.min(maxD, Math.max(1.5, toTarget + 1.2 - lead)) : maxD;
+      this.activeDur = this.dashDist / speed + 0.06;
     }
 
     this.setState('windup');
     this.audio.telegraphStart();
 
-    // telegraph indicator geometry mirrors the ACTUAL hitbox
+    // telegraph mirrors the real hitbox exactly
     const p = new THREE.Vector3(this.pos.x, 0, this.pos.z);
     if (def.telegraph === 'arc') {
-      this.telegraphs.show('arc', { pos: p, rotY: this.heading, radius: def.range, arcSpanDeg: def.arcSpanDeg ?? 170 });
+      this.telegraphs.show('arc', { pos: p, rotY: this.aimHeading, radius: def.range, arcSpanDeg: def.arcSpanDeg ?? 170 });
     } else if (def.telegraph === 'line') {
-      this.telegraphs.show('line', {
-        pos: p,
-        rotY: this.heading,
-        radius: def.range,
-        length: this.lungeTravel,
-        width: def.range * 2 * 0.9,
-      });
+      // exact swept area: from the monster's centre to the final tip position + hit radius
+      const reach = this.radius + 0.35 + (def.tipOffset ?? 0) + this.dashDist + def.range;
+      this.telegraphs.show('line', { pos: p, rotY: this.aimHeading, radius: def.range, length: reach, width: def.range * 2 });
     } else {
-      // slam telegraph sits ON the captured player position
-      this.telegraphs.show('circle', { pos: this.leapTarget.clone(), rotY: 0, radius: def.range });
+      const c = def.center === 'target' ? this.lockedTarget : p;
+      this.telegraphs.show('circle', { pos: new THREE.Vector3(c.x, 0, c.z), rotY: 0, radius: def.range });
     }
   }
 
@@ -350,138 +356,122 @@ export class Enemy {
     this.attackT = 0;
     this.audio.telegraphStop();
     this.telegraphs.flash();
-    // seed the lunge sweep segment at the current nose position
-    const noseX = this.pos.x + this.aimDir.x * (CONFIG.enemy.radius + 0.35);
-    const noseZ = this.pos.z + this.aimDir.z * (CONFIG.enemy.radius + 0.35);
-    this.hbA.set(noseX, 0, noseZ);
-    this.hbB.copy(this.hbA);
+    this.heading = this.aimHeading; // honest hitbox: exactly the locked heading
+    this.burrowed = false;
+
+    if (def.burrow) {
+      // erupt on the locked spot
+      this.pos.set(this.lockedTarget.x, 0, this.lockedTarget.z);
+      this.clampToArena();
+      this.burrowP = 0.5;
+    }
+    const nose = this.nosePoint(0);
+    this.hbA.copy(nose);
+    this.hbB.copy(nose);
     if (def.hitbox === 'line') this.audio.lunge();
     else if (def.hitbox === 'arc') this.audio.sweep();
-    else this.audio.leap(); // slam impact sound fires on landing (game loop)
+    else this.audio.slam();
+  }
+
+  /** Tip of a line attack after `traveled` metres. */
+  private nosePoint(traveled: number): THREE.Vector3 {
+    const r = this.radius + 0.35 + (this.attackDef?.tipOffset ?? 0) + traveled;
+    return new THREE.Vector3(this.pos.x + this.aimDir.x * r, 0, this.pos.z + this.aimDir.z * r);
   }
 
   private executeActive(dt: number, def: AttackConfig): void {
-    if (def.hitbox === 'line') {
-      const speed = (def.lungeSpeed ?? 10) * CONFIG.tuning.enemySpeedMult * this.def.speedMult;
-      const step = Math.min(speed * dt, this.lungeTravel - this.lungeTraveled);
-      this.lungeTraveled += Math.max(0, step);
-      this.pos.addScaledVector(this.aimDir, Math.max(0, step));
-      // advance the swept segment: this frame's path goes hbA -> hbB
-      this.hbA.copy(this.hbB);
-      this.hbB.set(
-        this.pos.x + this.aimDir.x * (CONFIG.enemy.radius + 0.35),
-        0,
-        this.pos.z + this.aimDir.z * (CONFIG.enemy.radius + 0.35)
-      );
-    } else if (def.hitbox === 'circle') {
-      // LEAP onto the captured player position
-      const leapDur = (def.leapFrac ?? 0.6) * def.active;
-      const p1 = Math.min(1, this.attackT / leapDur);
-      const eased = 1 - Math.pow(1 - p1, 1.9); // ease-out
-      this.pos.x = this.leapStart.x + (this.leapTarget.x - this.leapStart.x) * eased;
-      this.pos.z = this.leapStart.z + (this.leapTarget.z - this.leapStart.z) * eased;
-      if (p1 >= 1 && !this.leapLanded) {
-        this.leapLanded = true;
-        this.landedThisFrame = true;
-        this.pos.x = this.leapTarget.x;
-        this.pos.z = this.leapTarget.z;
-      }
-    }
-    // arc hitbox is static; geometry comes from the def
+    if (def.hitbox !== 'line') return;
+    const speed = (def.lungeSpeed ?? 10) * CONFIG.tuning.enemySpeedMult * this.def.speedMult;
+    const step = Math.max(0, Math.min(speed * dt, this.dashDist - this.lungeTraveled));
+    this.lungeTraveled += step;
+    if (def.moveSelf !== false) this.pos.addScaledVector(this.aimDir, step);
+    this.hbA.copy(this.hbB);
+    // moving monsters carry the tip with them; stationary strikes (tail) extend it
+    this.hbB.copy(this.nosePoint(def.moveSelf === false ? this.lungeTraveled : 0));
   }
 
-  private enterRecovery(): void {
+  private enterRecovery(playerPos: THREE.Vector3): void {
     const def = this.attackDef!;
-    this.setState('recovery');
-    this.attackT = 0;
-    this.attackResolved = false;
     this.telegraphs.clear();
     this.glow = 0;
-    this.nextAttackAllowedAt = this.simNow() + def.recovery + this.def.ai.minPause;
+    this.attackResolved = false;
+    // chained follow-up: re-lock on the player's CURRENT position and wind up again, fast
+    if (def.chain && Math.random() < def.chain.chance && !this.dead) {
+      this.lastAttacks.unshift(this.attackId!);
+      this.startAttack(def.chain.to, playerPos, def.chain.windup);
+      return;
+    }
+    this.setState('recovery');
+    this.attackT = 0;
+    this.lastAttacks.unshift(this.attackId!);
+    this.lastAttacks.length = Math.min(this.lastAttacks.length, 3);
+    this.nextAttackAllowedAt = this.simNow() + def.recovery + this.def.ai.pause;
   }
 
-  /** Leap height (m) for the slam hop; 0 when grounded. */
-  get hopHeight(): number {
-    if (this.state !== 'active' || !this.attackDef || this.attackDef.hitbox !== 'circle') return 0;
-    const leapDur = (this.attackDef.leapFrac ?? 0.6) * this.attackDef.active;
-    const p = Math.min(1, this.attackT / leapDur);
-    return Math.sin(p * Math.PI) * 0.6;
-  }
-
-  /** Slam leap progress 0..1 (-1 when not leaping). */
-  get leapP(): number {
-    if (this.state !== 'active' || !this.attackDef || this.attackDef.hitbox !== 'circle') return -1;
-    const leapDur = (this.attackDef.leapFrac ?? 0.6) * this.attackDef.active;
-    return Math.min(1, this.attackT / leapDur);
-  }
-
-  /** Hitbox sample for the CURRENT active frame (null unless active & landed). Read-only. */
+  /** Hitbox for the CURRENT active frame (null unless active). */
   getHitbox(): HitboxSample | null {
     if (this.state !== 'active' || !this.attackDef || !this.attackId) return null;
     const def = this.attackDef;
     if (def.hitbox === 'arc') {
       return {
-        type: 'arc',
-        attackId: this.attackId,
-        cx: this.pos.x,
-        cz: this.pos.z,
-        heading: this.heading,
-        radius: def.range,
-        spanHalf: ((def.arcSpanDeg ?? 170) * Math.PI) / 180 / 2,
+        type: 'arc', attackId: this.attackId, cx: this.pos.x, cz: this.pos.z,
+        heading: this.heading, radius: def.range, spanHalf: ((def.arcSpanDeg ?? 170) * Math.PI) / 180 / 2,
       };
     }
     if (def.hitbox === 'line') {
-      return {
-        type: 'line',
-        attackId: this.attackId,
-        ax: this.hbA.x,
-        az: this.hbA.z,
-        bx: this.hbB.x,
-        bz: this.hbB.z,
-        radius: def.range,
-      };
+      return { type: 'line', attackId: this.attackId, ax: this.hbA.x, az: this.hbA.z, bx: this.hbB.x, bz: this.hbB.z, radius: def.range };
     }
-    // circle (slam) — centered on the CAPTURED player position; only live once landed
-    if (!this.leapLanded) return null;
-    return { type: 'circle', attackId: this.attackId, cx: this.leapTarget.x, cz: this.leapTarget.z, radius: def.range };
+    const c = def.center === 'target' ? this.lockedTarget : this.pos;
+    return { type: 'circle', attackId: this.attackId, cx: c.x, cz: c.z, radius: def.range };
   }
 
-  // ---------------- positioning / movement ----------------
+  /** Center of the current attack's ground effect (for VFX). */
+  attackCenter(): THREE.Vector3 {
+    return this.attackDef?.center === 'target' ? this.lockedTarget.clone() : this.pos.clone();
+  }
 
-  private movePositionally(dt: number, playerPos: THREE.Vector3): void {
-    const E = CONFIG.enemy;
+  // ================================================================ movement
+
+  /** Returns 0..1 movement fraction (drives the gait). */
+  private movePositionally(dt: number, playerPos: THREE.Vector3, scale: number, rage: number): number {
     const ai = this.def.ai;
     const toP = new THREE.Vector3(playerPos.x - this.pos.x, 0, playerPos.z - this.pos.z);
     const d = toP.length();
-    if (d < 0.001) return;
+    if (d < 0.001) return 0;
     toP.normalize();
     const side = new THREE.Vector3(toP.z, 0, -toP.x).multiplyScalar(this.strafeSign);
 
     let vx = 0;
     let vz = 0;
-    if (d > ai.preferredMax) {
-      vx += toP.x * E.moveSpeed;
-      vz += toP.z * E.moveSpeed;
+    if (ai.retreatRange > 0 && d < ai.retreatRange) {
+      // kiters back away to open up their long-reach attacks
+      vx -= toP.x * ai.moveSpeed * 1.1;
+      vz -= toP.z * ai.moveSpeed * 1.1;
+    } else if (d > ai.preferredMax) {
+      vx += toP.x * ai.moveSpeed;
+      vz += toP.z * ai.moveSpeed;
     } else if (d < ai.preferredMin) {
-      vx -= toP.x * E.moveSpeed * 0.7;
-      vz -= toP.z * E.moveSpeed * 0.7;
+      vx -= toP.x * ai.moveSpeed * 0.6;
+      vz -= toP.z * ai.moveSpeed * 0.6;
     }
-    // gentle strafe so the fight rotates around the arena
     this.strafeTimer += dt;
-    if (this.strafeTimer > 2.6) {
+    if (this.strafeTimer > 2.2) {
       this.strafeTimer = 0;
       if (Math.random() < 0.6) this.strafeSign *= -1;
     }
-    vx += side.x * E.strafeSpeed * 0.55 * ai.strafe * 1.8;
-    vz += side.z * E.strafeSpeed * 0.55 * ai.strafe * 1.8;
+    vx += side.x * ai.strafeSpeed * ai.strafeBias;
+    vz += side.z * ai.strafeSpeed * ai.strafeBias;
 
-    const m = CONFIG.tuning.enemySpeedMult * this.def.speedMult;
+    const m = CONFIG.tuning.enemySpeedMult * this.def.speedMult * scale * rage;
     this.pos.x += vx * dt * m;
     this.pos.z += vz * dt * m;
+    const sp = Math.hypot(vx, vz) * m;
+    this.moveSpeedNow = THREE.MathUtils.lerp(this.moveSpeedNow, Math.min(1, sp / Math.max(ai.moveSpeed, 0.1)), Math.min(1, dt * 8));
+    return this.moveSpeedNow;
   }
 
   private clampToArena(): void {
-    const r = CONFIG.arena.radius - CONFIG.enemy.radius * this.def.visualScale - 0.15;
+    const r = CONFIG.arena.radius - this.radius - 0.15;
     const d = Math.hypot(this.pos.x, this.pos.z);
     if (d > r) {
       this.pos.x = (this.pos.x / d) * r;
@@ -489,63 +479,55 @@ export class Enemy {
     }
   }
 
-  private updateMoveSpeed(dt: number): void {
-    if (dt <= 0) return;
-    const speed = this.pos.distanceTo(this.prevPos) / dt;
-    this.prevPos.copy(this.pos);
-    this.move01 = THREE.MathUtils.clamp(speed / (CONFIG.enemy.moveSpeed * 1.4), 0, 1);
-  }
+  // ================================================================ visuals
 
-  // ---------------- visual driving ----------------
-
-  private animate(dt: number): void {
-    // telegraph glow + ailment colors
+  private animate(dt: number, moving: number): void {
     const t = performance.now() / 1000;
-    let intensity = 0;
-    let color = this.def.glow;
-    if (this.state === 'windup') intensity = 0.15 + this.glow * 2.4;
-    else if (this.state === 'active') intensity = 1.4;
-    else if (this.state === 'staggered') {
-      intensity = 0.3 + 0.2 * Math.sin(t * 14);
-      color = 0xffce54;
+    const def = this.attackDef;
+    const wp = this.state === 'windup' && def ? Math.min(this.attackT / this.effWindup(def), 1) : 0;
+    const ap = this.state === 'active' && def ? Math.min(this.attackT / Math.max(this.activeDur, 0.001), 1) : 0;
+    const rp = this.state === 'recovery' && def ? Math.min(this.attackT / def.recovery, 1) : 0;
+
+    let glow = this.state === 'windup' ? wp * 2.4 : this.state === 'active' ? 1.6 : 0;
+    let color = 0xff2418;
+    this.group.rotation.set(0, this.dead ? this.group.rotation.y : this.heading, this.dead ? this.group.rotation.z : 0);
+
+    if (this.state === 'staggered') {
+      this.group.rotation.z = Math.sin(t * 9) * 0.14;
+      glow = 0.5 + 0.35 * Math.sin(t * 14);
+      color = this.def.glow;
     } else if (this.state === 'paralyzed') {
-      intensity = 0.3 + 0.25 * Math.sin(t * 30);
+      this.group.rotation.z = Math.sin(t * 38) * 0.04;
+      glow = 0.7 + 0.5 * Math.sin(t * 30);
       color = 0xffe14a;
     }
-    this.rig.setGlow(intensity, color);
-    this.driveRig(dt, this.state);
-  }
 
-  private driveRig(dt: number, state: EnemyState): void {
-    this.rig.update(dt, {
-      state,
-      def: this.def,
-      t: performance.now() / 1000,
-      move01: this.move01,
-      windupP: state === 'windup' ? Math.min(1, this.attackT / this.effWindup(this.attackDef!)) : -1,
-      activeP: state === 'active' ? Math.min(1, this.attackT / (this.attackDef?.active ?? 1)) : -1,
-      attackShape: this.attackDef ? this.attackDef.hitbox : null,
-      leapP: this.leapP,
-    });
+    const pose: RigPose = {
+      t, dt,
+      state: this.state === 'dead' ? 'idle' : this.state,
+      attackId: this.attackId,
+      windupP: wp, activeP: ap, recoverP: rp,
+      moving: this.state === 'idle' || this.state === 'position' ? moving : 0,
+      burrowP: this.burrowP,
+      glow: this.dead ? 0 : glow,
+      glowColor: color,
+    };
+    this.rig.update(pose);
+    // underground: invisible
+    this.rig.root.visible = !this.burrowed;
   }
 
   private syncMesh(): void {
     this.group.position.x = this.pos.x;
     this.group.position.z = this.pos.z;
-    this.group.position.y = this.hopHeight;
-    this.group.rotation.y = this.heading;
-    if (this.state !== 'dead') this.group.rotation.x = 0;
+    if (!this.dead) this.group.position.y = 0;
   }
 
-  // ---------------- combat API ----------------
+  // ================================================================ combat API
 
-  /**
-   * Adds ailment buildup. Returns the ailments that TRIGGERED this call.
-   * Buildup is ignored while the enemy is staggered or paralyzed.
-   */
   applyAilments(a: Partial<Ailments>, poisonDmgMult = 1): AilmentType[] {
     const fired: AilmentType[] = [];
-    if (this.dead) return fired;
+    if (this.dead || this.burrowed) return fired;
     this.lastHitAt = this.simNow();
     const locked = this.state === 'staggered' || this.state === 'paralyzed';
     for (const t of ['poison', 'paralysis', 'stagger'] as AilmentType[]) {
@@ -572,7 +554,6 @@ export class Enemy {
     return fired;
   }
 
-  /** Perfect-dodge helper. */
   addStagger(v: number): boolean {
     return this.applyAilments({ stagger: v }).includes('stagger');
   }
@@ -613,9 +594,10 @@ export class Enemy {
     if (this.hp <= 0) {
       this.dead = true;
       this.poisonActive = false;
+      this.burrowed = false;
       this.cancelAttack();
-      this.rig.setGlow(0.8, this.def.glow);
-      this.group.rotation.x = 0;
+      this.setState('dead');
+      this.group.rotation.set(0, this.heading, 0);
     }
   }
 
@@ -626,6 +608,9 @@ export class Enemy {
     this.attackId = null;
     this.attackDef = null;
     this.attackT = 0;
+    this.chainWindup = null;
+    this.burrowP = 0;
+    this.burrowed = false;
   }
 
   decayAilments(dt: number): void {
@@ -649,33 +634,28 @@ export class Enemy {
     this.poisonRemaining = 0;
     this.paralysisT = 0;
     this.staggerT = 0;
-    this.attackId = null;
-    this.attackDef = null;
-    this.attackT = 0;
-    this.glow = 0;
-    this.leapLanded = false;
-    this.landedThisFrame = false;
+    this.lastAttacks = [];
     this.cancelAttack();
     this.setState('idle');
     this.observeDur = 1.2;
     this.nextAttackAllowedAt = this.simNow() + 1.2;
+    this.moveSpeedNow = 0;
     this.pos.set(x, 0, z);
-    this.prevPos.copy(this.pos);
-    this.move01 = 0;
     this.heading = Math.PI;
     this.group.rotation.set(0, this.heading, 0);
     this.group.position.set(x, 0, z);
-    this.rig.setGlow(0.4, this.def.glow);
-    this.syncMesh();
+    this.rig.root.visible = true;
   }
 
-  /** Debug/testing hooks. */
+  /** Debug/testing hook. */
   forceAttack(id: AttackId, playerPos: THREE.Vector3): void {
     if (this.state === 'staggered' || this.state === 'paralyzed' || this.dead) return;
+    if (!(id in CONFIG.attacks)) return;
     this.startAttack(id, playerPos);
   }
 
   dispose(scene: THREE.Scene): void {
-    this.rig.dispose(scene);
+    scene.remove(this.group);
+    this.rig.dispose();
   }
 }

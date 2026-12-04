@@ -1,10 +1,6 @@
 /**
- * Static game data: rarities, monster materials, enemies, weapons, gear, forge recipes.
+ * Static game data: enemies, monster parts, gear, forge recipes.
  * Everything is plain data — the hub UI and combat both read from here.
- *
- * DROP PIPELINE (pure functions, unit-testable):
- *   monster kill -> N drop rolls -> each roll: rarity roll (luck-shifted weights)
- *   -> uniform item roll from that rarity's pool (monster-specific + shared pool).
  */
 
 export type AilmentType = 'poison' | 'paralysis' | 'stagger';
@@ -18,29 +14,6 @@ export const ELEMENTS: Record<ElementType, { name: string; color: string; hex: n
   thunder: { name: 'Thunder', color: '#ffe14a', hex: 0xffe14a },
 };
 export const ELEMENT_ORDER: ElementType[] = ['fire', 'water', 'thunder'];
-
-// ---------------------------------------------------------------- rarities
-
-export type RarityId = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
-
-export interface RarityDef {
-  id: RarityId;
-  name: string;
-  color: string;
-  /** Base weight of the rarity roll (luck shifts these — see rarityWeights). */
-  weight: number;
-  /** [min, max] amount dropped per roll of this rarity. */
-  amounts: [number, number];
-}
-
-export const RARITIES: Record<RarityId, RarityDef> = {
-  common: { id: 'common', name: 'Common', color: '#b8bcc4', weight: 50, amounts: [2, 4] },
-  uncommon: { id: 'uncommon', name: 'Uncommon', color: '#6be04a', weight: 27, amounts: [1, 3] },
-  rare: { id: 'rare', name: 'Rare', color: '#4cb4ff', weight: 14, amounts: [1, 2] },
-  epic: { id: 'epic', name: 'Epic', color: '#c07aff', weight: 7, amounts: [1, 1] },
-  legendary: { id: 'legendary', name: 'Legendary', color: '#ffb43c', weight: 2, amounts: [1, 1] },
-};
-export const RARITY_ORDER: RarityId[] = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
 
 // ---------------------------------------------------------------- skills (Monster Hunter style)
 // Armor and trinkets carry ONLY skills (1-3 per piece). Points from all gear add up per skill,
@@ -85,52 +58,52 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 export const SKILLS: Record<SkillId, SkillDef> = {
   attack_up: {
-    id: 'attack_up', name: 'Attack Up', max: 5, desc: 'Raw weapon damage.',
+    id: 'attack_up', name: 'Attack Up', max: 5, desc: 'Increases the raw (physical) damage of every hit. Does not affect element damage.',
     effect: (l) => `+${pct(l * 0.04)} physical damage`,
     mods: (l) => ({ attackMult: l * 0.04 }),
   },
   element_up: {
-    id: 'element_up', name: 'Elemental Attack', max: 5, desc: 'Fire / Water / Thunder weapons.',
+    id: 'element_up', name: 'Elemental Attack', max: 5, desc: 'Increases the element damage of Fire, Water and Thunder weapons. Useless on weapons without an element.',
     effect: (l) => `+${pct(l * 0.06)} element damage`,
     mods: (l) => ({ elementMult: l * 0.06 }),
   },
   poison_up: {
-    id: 'poison_up', name: 'Poison Attack', max: 5, desc: 'Poison weapons.',
+    id: 'poison_up', name: 'Poison Attack', max: 5, desc: 'Increases poison buildup per hit. Only works with poison weapons. Poison deals damage over time once it triggers.',
     effect: (l) => `+${pct(l * 0.1)} poison buildup`,
     mods: (l) => ({ poisonBuild: l * 0.1 }),
   },
   paralysis_up: {
-    id: 'paralysis_up', name: 'Paralysis Attack', max: 5, desc: 'Paralysis weapons.',
+    id: 'paralysis_up', name: 'Paralysis Attack', max: 5, desc: 'Increases paralysis buildup per hit. Only works with paralysis weapons. A paralyzed monster cannot act.',
     effect: (l) => `+${pct(l * 0.1)} paralysis buildup`,
     mods: (l) => ({ paralysisBuild: l * 0.1 }),
   },
   stagger_up: {
-    id: 'stagger_up', name: 'Stagger Attack', max: 5, desc: 'Stagger weapons.',
+    id: 'stagger_up', name: 'Stagger Attack', max: 5, desc: 'Increases stagger buildup per hit. Only works with stagger weapons. A staggered monster is interrupted and takes +50% damage.',
     effect: (l) => `+${pct(l * 0.1)} stagger buildup`,
     mods: (l) => ({ staggerBuild: l * 0.1 }),
   },
   toxin_dmg: {
-    id: 'toxin_dmg', name: 'Toxic Blow', max: 5, desc: 'Hurts more while poisoned.',
+    id: 'toxin_dmg', name: 'Toxic Blow', max: 5, desc: 'Poison ticks deal more damage. Needs a poison weapon to apply poison.',
     effect: (l) => `+${pct(l * 0.15)} poison damage`,
     mods: (l) => ({ poisonDmg: l * 0.15 }),
   },
   evade_extender: {
-    id: 'evade_extender', name: 'Evade Extender', max: 5, desc: 'Longer dodge invulnerability.',
+    id: 'evade_extender', name: 'Evade Extender', max: 5, desc: 'Your dodge stays invulnerable for longer, widening the perfect-dodge window.',
     effect: (l) => `+${(l * 0.012).toFixed(3)}s dodge i-frames`,
     mods: (l) => ({ iframes: l * 0.012 }),
   },
   health_boost: {
-    id: 'health_boost', name: 'Health Boost', max: 5, desc: 'More max HP.',
+    id: 'health_boost', name: 'Health Boost', max: 5, desc: 'Raises your maximum HP.',
     effect: (l) => `+${l * 8} max HP`,
     mods: (l) => ({ hp: l * 8 }),
   },
   defense_up: {
-    id: 'defense_up', name: 'Defense Up', max: 5, desc: 'Take less damage.',
+    id: 'defense_up', name: 'Defense Up', max: 5, desc: 'Reduces all damage you take from monsters.',
     effect: (l) => `-${pct(l * 0.02)} damage taken`,
     mods: (l) => ({ defense: l * 0.02 }),
   },
   counter_boost: {
-    id: 'counter_boost', name: 'Counter Boost', max: 5, desc: 'Stronger counter after a perfect dodge.',
+    id: 'counter_boost', name: 'Counter Boost', max: 5, desc: 'The counterattack after a perfect dodge hits harder.',
     effect: (l) => `+${pct(l * 0.1)} counter damage`,
     mods: (l) => ({ counterDmg: l * 0.1 }),
   },
@@ -140,124 +113,107 @@ export const SKILL_ORDER: SkillId[] = [
   'evade_extender', 'health_boost', 'defense_up', 'counter_boost',
 ];
 
-// ---------------------------------------------------------------- materials (rarity-tagged)
-// Every monster drops its OWN materials at every rarity, plus anything from the
-// SHARED pool. A kill rolls a rarity per drop slot, then an item of that rarity.
+// ---------------------------------------------------------------- rarity + materials
 
-export type PartId =
-  // shared (every monster can drop these)
-  | 'beast_bone' | 'beast_blood' | 'monster_gem' | 'beast_talisman' | 'ancient_core'
-  // sentinel (armored construct)
-  | 'sentinel_plate' | 'sentinel_gear' | 'sentinel_core' | 'sentinel_prism' | 'sentinel_crown'
-  // berserker (beast)
-  | 'berserker_hide' | 'berserker_fang' | 'venom_gland' | 'berserker_heart' | 'alpha_fang'
-  // colossus (stone golem)
-  | 'colossus_bone' | 'colossus_stoneplate' | 'colossus_shard' | 'mountain_heart' | 'titan_crown';
+export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 
-export interface PartDef { id: PartId; name: string; desc: string; color: string; rarity: RarityId }
+export const RARITIES: { id: Rarity; name: string; color: string; weight: number; amount: [number, number] }[] = [
+  { id: 'common', name: 'Common', color: '#b8bcc6', weight: 50, amount: [1, 3] },
+  { id: 'uncommon', name: 'Uncommon', color: '#6be04a', weight: 28, amount: [1, 2] },
+  { id: 'rare', name: 'Rare', color: '#4cb4ff', weight: 14, amount: [1, 1] },
+  { id: 'epic', name: 'Epic', color: '#b86bff', weight: 6, amount: [1, 1] },
+  { id: 'legendary', name: 'Legendary', color: '#ffb02e', weight: 2, amount: [1, 1] },
+];
+export const RARITY_ORDER: Rarity[] = RARITIES.map((r) => r.id);
+export function rarityDef(r: Rarity) {
+  return RARITIES.find((x) => x.id === r)!;
+}
 
-export const PARTS: Record<PartId, PartDef> = {
-  // shared
-  beast_bone: { id: 'beast_bone', name: 'Bone Fragment', desc: 'Broke off in the fight. Found on any beast.', color: '#d8cfb8', rarity: 'common' },
-  beast_blood: { id: 'beast_blood', name: 'Beast Blood', desc: 'Still warm. Every arena monster bleeds.', color: '#c0392b', rarity: 'uncommon' },
-  monster_gem: { id: 'monster_gem', name: 'Monster Gem', desc: 'Cut from living flesh. Hums faintly.', color: '#7fd0ff', rarity: 'rare' },
-  beast_talisman: { id: 'beast_talisman', name: 'Beast Talisman', desc: 'A trophy of the hunt, worn by the beast itself.', color: '#c07aff', rarity: 'epic' },
-  ancient_core: { id: 'ancient_core', name: 'Ancient Core', desc: 'Older than the arena. The forge sings when it is near.', color: '#ffb43c', rarity: 'legendary' },
-  // sentinel
-  sentinel_plate: { id: 'sentinel_plate', name: 'Sentinel Plate', desc: 'Dull alloy plating, pitted by a hundred duels.', color: '#9aa4b8', rarity: 'common' },
-  sentinel_gear: { id: 'sentinel_gear', name: 'Sentinel Gear', desc: 'Precision-machined. Never rusts, never sleeps.', color: '#8fd14f', rarity: 'uncommon' },
-  sentinel_core: { id: 'sentinel_core', name: 'Sentinel Core', desc: 'Hums with static charge.', color: '#ffe14a', rarity: 'rare' },
-  sentinel_prism: { id: 'sentinel_prism', name: 'Sentinel Prism', desc: 'Splits light into colors that have no name.', color: '#c07aff', rarity: 'epic' },
-  sentinel_crown: { id: 'sentinel_crown', name: 'Sentinel Crown', desc: 'The honor plating of the arena guard, taken from its brow.', color: '#ffb43c', rarity: 'legendary' },
-  // berserker
-  berserker_hide: { id: 'berserker_hide', name: 'Berserker Hide', desc: 'Tough, scarred leather.', color: '#c9694a', rarity: 'common' },
-  berserker_fang: { id: 'berserker_fang', name: 'Berserker Fang', desc: 'Razor sharp, still warm.', color: '#ff7a5c', rarity: 'uncommon' },
-  venom_gland: { id: 'venom_gland', name: 'Venom Gland', desc: 'Drips green toxin.', color: '#6be04a', rarity: 'rare' },
-  berserker_heart: { id: 'berserker_heart', name: 'Berserker Heart', desc: 'Beats for a full minute after the beast falls.', color: '#c07aff', rarity: 'epic' },
-  alpha_fang: { id: 'alpha_fang', name: 'Alpha Fang', desc: 'The fang that marked the pack leader. It never dulled.', color: '#ffb43c', rarity: 'legendary' },
-  // colossus
-  colossus_bone: { id: 'colossus_bone', name: 'Colossus Bone', desc: 'Dense, heavy marrow-bone.', color: '#d8cfb8', rarity: 'common' },
-  colossus_stoneplate: { id: 'colossus_stoneplate', name: 'Colossus Stoneplate', desc: 'A slab of living stone shed in battle.', color: '#8fd14f', rarity: 'uncommon' },
-  colossus_shard: { id: 'colossus_shard', name: 'Colossus Shard', desc: 'Crystal from the creature\u2019s heart.', color: '#7fd0ff', rarity: 'rare' },
-  mountain_heart: { id: 'mountain_heart', name: 'Mountain Heart', desc: 'Slow magma pulse. Warm to the touch, forever.', color: '#c07aff', rarity: 'epic' },
-  titan_crown: { id: 'titan_crown', name: 'Titan Crown', desc: 'The crest-stone of the first colossus. Mountain-deep memory.', color: '#ffb43c', rarity: 'legendary' },
-};
+/** 'shared' materials can drop from every monster. */
+export type MaterialSource = 'fangmaw' | 'rockhide' | 'venomtail' | 'shared';
 
-export const PART_ORDER: PartId[] = [
-  'beast_bone', 'beast_blood', 'monster_gem', 'beast_talisman', 'ancient_core',
-  'sentinel_plate', 'sentinel_gear', 'sentinel_core', 'sentinel_prism', 'sentinel_crown',
-  'berserker_hide', 'berserker_fang', 'venom_gland', 'berserker_heart', 'alpha_fang',
-  'colossus_bone', 'colossus_stoneplate', 'colossus_shard', 'mountain_heart', 'titan_crown',
+export interface PartDef {
+  id: string;
+  name: string;
+  desc: string;
+  rarity: Rarity;
+  source: MaterialSource;
+  color: string; // = rarity color
+}
+
+const RAW: [string, string, string, Rarity, MaterialSource][] = [
+  // Fangmaw (dire wolf)
+  ['wolf_pelt', 'Wolf Pelt', 'Thick, coarse fur.', 'common', 'fangmaw'],
+  ['sharp_fang', 'Sharp Fang', 'Still wet.', 'uncommon', 'fangmaw'],
+  ['alpha_claw', 'Alpha Claw', 'Curved like a sickle.', 'rare', 'fangmaw'],
+  ['packlord_mane', 'Packlord Mane', 'Bristles with static.', 'epic', 'fangmaw'],
+  ['moonfang_crystal', 'Moonfang Crystal', 'A fang that glows under moonlight.', 'legendary', 'fangmaw'],
+  // Rockhide Golem
+  ['rubble_chunk', 'Rubble Chunk', 'Crumbling stone.', 'common', 'rockhide'],
+  ['granite_plate', 'Granite Plate', 'Dense, heavy slab.', 'uncommon', 'rockhide'],
+  ['core_shard', 'Core Shard', 'Hums with stored energy.', 'rare', 'rockhide'],
+  ['magma_heart', 'Magma Heart', 'Warm to the touch, forever.', 'epic', 'rockhide'],
+  ['ancient_runestone', 'Ancient Runestone', 'Carved by something older than the arena.', 'legendary', 'rockhide'],
+  // Venomtail Scorpion
+  ['chitin_scrap', 'Chitin Scrap', 'Glossy, brittle shell.', 'common', 'venomtail'],
+  ['venom_sac', 'Venom Sac', 'Do not puncture.', 'uncommon', 'venomtail'],
+  ['stinger_tip', 'Stinger Tip', 'Hollow and needle-sharp.', 'rare', 'venomtail'],
+  ['obsidian_carapace', 'Obsidian Carapace', 'Black glass-like armor.', 'epic', 'venomtail'],
+  ['deathstalker_stinger', 'Deathstalker Stinger', 'One drop is enough.', 'legendary', 'venomtail'],
+  // Shared (any monster)
+  ['iron_scrap', 'Iron Scrap', 'Salvage from the arena floor.', 'common', 'shared'],
+  ['beast_sinew', 'Beast Sinew', 'Strong, elastic cord.', 'uncommon', 'shared'],
+  ['arcane_dust', 'Arcane Dust', 'Glitters faintly.', 'rare', 'shared'],
+  ['wyrm_scale', 'Wyrm Scale', 'From something far bigger than any of them.', 'epic', 'shared'],
+  ['elder_essence', 'Elder Essence', 'Concentrated age.', 'legendary', 'shared'],
 ];
 
-/** Materials any monster can drop, on top of its own pool. */
-export const SHARED_MATS: PartId[] = ['beast_bone', 'beast_blood', 'monster_gem', 'beast_talisman', 'ancient_core'];
-
-// ---------------------------------------------------------------- drop pipeline (pure)
-
-/** Effective rarity weights: luck > 1 shifts rolls toward higher rarities. */
-export function rarityWeights(luck: number): number[] {
-  return RARITY_ORDER.map((r, i) => RARITIES[r].weight * Math.pow(luck, i));
+export type PartId = string;
+export const PARTS: Record<PartId, PartDef> = {};
+export const PART_ORDER: PartId[] = [];
+for (const [id, name, desc, rarity, source] of RAW) {
+  PARTS[id] = { id, name, desc, rarity, source, color: rarityDef(rarity).color };
+  PART_ORDER.push(id);
 }
 
-/** Roll a rarity. rng in [0,1). */
-export function rollRarity(rng: () => number, luck = 1): RarityId {
-  const w = rarityWeights(luck);
-  const total = w.reduce((s, x) => s + x, 0);
-  let r = rng() * total;
-  for (let i = 0; i < w.length; i++) {
-    r -= w[i];
-    if (r <= 0) return RARITY_ORDER[i];
+/** Materials a monster can drop at a rarity: its own (weight 3 each) + shared (weight 1 each). */
+export function dropPool(monsterId: string, rarity: Rarity): { part: PartId; weight: number }[] {
+  const out: { part: PartId; weight: number }[] = [];
+  for (const id of PART_ORDER) {
+    const p = PARTS[id];
+    if (p.rarity !== rarity) continue;
+    if (p.source === monsterId) out.push({ part: id, weight: 3 });
+    else if (p.source === 'shared') out.push({ part: id, weight: 1 });
   }
-  return RARITY_ORDER[RARITY_ORDER.length - 1];
-}
-
-/** All materials of one rarity available from a monster (its own + shared). */
-export function poolForRarity(mats: PartId[], rarity: RarityId): PartId[] {
-  const own = mats.filter((m) => PARTS[m].rarity === rarity);
-  const shared = SHARED_MATS.filter((m) => PARTS[m].rarity === rarity);
-  return [...own, ...shared];
-}
-
-export interface Drop { part: PartId; amount: number }
-
-/**
- * KILL -> DROPS. `def.dropRolls` rolls; each rolls a rarity (luck-shifted), then a
- * material of that rarity from the monster's pool + the shared pool. The last roll
- * is guaranteed to be a monster-specific material (fellback to shared if the pool
- * somehow has none at the rolled rarity). Duplicate results are aggregated.
- */
-export function rollKillDrops(def: { mats: PartId[]; dropRolls: number; luck: number }, rng: () => number): Drop[] {
-  const out = new Map<PartId, number>();
-  const rolls = Math.max(1, def.dropRolls);
-  for (let i = 0; i < rolls; i++) {
-    const rarity = rollRarity(rng, def.luck);
-    let pool = poolForRarity(def.mats, rarity);
-    if (i === rolls - 1) {
-      // guaranteed monster-specific carve
-      pool = def.mats.filter((m) => PARTS[m].rarity === rarity);
-      if (pool.length === 0) pool = poolForRarity(def.mats, rarity);
-    }
-    if (pool.length === 0) continue;
-    const part = pool[Math.floor(rng() * pool.length)];
-    const [min, max] = RARITIES[PARTS[part].rarity].amounts;
-    const amount = min + Math.floor(rng() * (max - min + 1));
-    out.set(part, (out.get(part) ?? 0) + amount);
-  }
-  return [...out.entries()].map(([part, amount]) => ({ part, amount }));
+  return out;
 }
 
 // ---------------------------------------------------------------- enemies
 
+export interface AiProfile {
+  moveSpeed: number; // m/s when repositioning
+  strafeSpeed: number;
+  preferredMin: number; // keeps this distance band while waiting for an opening
+  preferredMax: number;
+  observeMin: number; // pause after an attack (s)
+  observeMax: number;
+  pause: number; // minimum gap between attacks (s)
+  strafeBias: number; // 0..1 how much it circles the player
+  /** backs away when the player is closer than this (0 = never) */
+  retreatRange: number;
+}
+
+export type ModelId = 'wolf' | 'golem' | 'scorpion';
+
 export interface EnemyDef {
   id: string;
   name: string;
+  title: string;
   desc: string;
-  /** One-line "how to fight it" hint shown in the hub. */
-  hint: string;
-  color: number; // torso tint
-  glow: number; // emissive telegraph tint
-  visualScale: number;
+  model: ModelId;
+  color: number; // main body tint
+  glow: number; // telegraph / crack glow tint
+  radius: number; // body radius (hit + collision)
   maxHp: number;
   speedMult: number;
   damageMult: number;
@@ -267,59 +223,114 @@ export interface EnemyDef {
   thresholds: Ailments;
   /** Elemental damage multiplier (>1 weak, <1 resistant). */
   elemMult: Record<ElementType, number>;
-  /** Monster-specific materials (one per rarity). */
-  mats: PartId[];
-  /** Drop slots rolled per kill. */
-  dropRolls: number;
-  /** Rarity luck (>1 = better rolls). */
-  luck: number;
-  /** AI cadence: pauses, preferred spacing, strafe intensity. */
-  ai: {
-    observeMin: number;
-    observeMax: number;
-    minPause: number;
-    preferredMin: number;
-    preferredMax: number;
-    strafe: number; // 0..1
-  };
+  /** Attack ids from CONFIG.attacks with selection weights. */
+  attacks: { id: string; weight: number }[];
+  ai: AiProfile;
+  /** Number of rarity rolls on kill. */
+  rolls: number;
 }
 
 export const ENEMIES: EnemyDef[] = [
   {
-    id: 'sentinel', name: 'The Sentinel', desc: 'Balanced. Patient. A fair first opponent.',
-    hint: 'Halberd sweeps, thrusts and an overhead leap. Punish the long recovery.',
-    color: 0x566279, glow: 0xff2418, visualScale: 1.05, maxHp: 120, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
-    thresholds: { poison: 80, paralysis: 110, stagger: 100 },
-    elemMult: { fire: 1, water: 0.8, thunder: 1.5 },
-    mats: ['sentinel_plate', 'sentinel_gear', 'sentinel_core', 'sentinel_prism', 'sentinel_crown'],
-    dropRolls: 2, luck: 1,
-    ai: { observeMin: 0.55, observeMax: 1.25, minPause: 1.15, preferredMin: 4.0, preferredMax: 5.6, strafe: 0.55 },
-  },
-  {
-    id: 'berserker', name: 'The Berserker', desc: 'Fast and aggressive. Short windups, lighter hits.',
-    hint: 'Claws, pounces and a rearing maul. Its glow is short — read it fast.',
-    color: 0x7a3a26, glow: 0xff6a20, visualScale: 0.95, maxHp: 100, speedMult: 1.3, damageMult: 0.9, windupMult: 0.78, rangeMult: 1,
-    thresholds: { poison: 60, paralysis: 130, stagger: 70 },
-    elemMult: { fire: 0.6, water: 1.5, thunder: 1 },
-    mats: ['berserker_hide', 'berserker_fang', 'venom_gland', 'berserker_heart', 'alpha_fang'],
-    dropRolls: 2, luck: 1.15,
-    ai: { observeMin: 0.3, observeMax: 0.7, minPause: 0.55, preferredMin: 2.6, preferredMax: 4.4, strafe: 0.75 },
-  },
-  {
-    id: 'colossus', name: 'The Colossus', desc: 'Slow and huge. Wide slams, brutal damage.',
-    hint: 'Massive fists and a targeted leap-slam. Every hit is slow but huge — never trade.',
-    color: 0x5e6656, glow: 0xb040ff, visualScale: 1.22, maxHp: 210, speedMult: 0.72, damageMult: 1.4, windupMult: 1.18, rangeMult: 1.2,
-    thresholds: { poison: 150, paralysis: 210, stagger: 170 },
+    id: 'fangmaw', name: 'Fangmaw', title: 'Dire Wolf',
+    desc: 'Fast pack hunter. Circles you, then pounces or shreds with two-hit claw combos. Fragile.',
+    model: 'wolf', color: 0x4a423b, glow: 0xff3a18, radius: 0.8,
+    maxHp: 100, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    thresholds: { poison: 70, paralysis: 110, stagger: 65 },
     elemMult: { fire: 1.5, water: 1, thunder: 0.7 },
-    mats: ['colossus_bone', 'colossus_stoneplate', 'colossus_shard', 'mountain_heart', 'titan_crown'],
-    dropRolls: 3, luck: 1.35,
-    ai: { observeMin: 0.8, observeMax: 1.6, minPause: 1.5, preferredMin: 3.6, preferredMax: 5.2, strafe: 0.3 },
+    attacks: [{ id: 'snap', weight: 1 }, { id: 'pounce', weight: 1.4 }, { id: 'rend', weight: 1.1 }],
+    ai: { moveSpeed: 4.8, strafeSpeed: 4.4, preferredMin: 3.2, preferredMax: 5.6, observeMin: 0.25, observeMax: 0.7, pause: 0.55, strafeBias: 0.95, retreatRange: 0 },
+    rolls: 3,
+  },
+  {
+    id: 'rockhide', name: 'Rockhide', title: 'Stone Golem',
+    desc: 'Towering and slow. Every blow is huge. Hurls boulders at where you stand when you keep your distance.',
+    model: 'golem', color: 0x6b6a66, glow: 0xff6a20, radius: 1.05,
+    maxHp: 240, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    thresholds: { poison: 150, paralysis: 160, stagger: 230 },
+    elemMult: { fire: 0.6, water: 1.5, thunder: 1 },
+    attacks: [{ id: 'hammer', weight: 1.2 }, { id: 'slam', weight: 1 }, { id: 'boulder', weight: 1.3 }],
+    ai: { moveSpeed: 2.0, strafeSpeed: 0.7, preferredMin: 2.6, preferredMax: 5.5, observeMin: 0.5, observeMax: 1.1, pause: 1.0, strafeBias: 0.25, retreatRange: 0 },
+    rolls: 4,
+  },
+  {
+    id: 'venomtail', name: 'Venomtail', title: 'Giant Scorpion',
+    desc: 'Keeps its distance and strikes with a long tail lunge. Burrows, then erupts where you were standing.',
+    model: 'scorpion', color: 0x2c3a2a, glow: 0xb6ff3a, radius: 0.85,
+    maxHp: 150, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    thresholds: { poison: 220, paralysis: 85, stagger: 110 },
+    elemMult: { fire: 1, water: 0.7, thunder: 1.5 },
+    attacks: [{ id: 'pinch', weight: 1 }, { id: 'stinger', weight: 1.5 }, { id: 'burrow', weight: 1.1 }],
+    ai: { moveSpeed: 3.2, strafeSpeed: 2.8, preferredMin: 4.0, preferredMax: 6.8, observeMin: 0.4, observeMax: 0.9, pause: 0.8, strafeBias: 0.7, retreatRange: 2.4 },
+    rolls: 3,
   },
 ];
 
 export function enemyById(id: string): EnemyDef {
   return ENEMIES.find((e) => e.id === id) ?? ENEMIES[0];
 }
+
+// ---------------------------------------------------------------- weapon classes
+
+export type WeaponType = 'sword' | 'dagger' | 'greatsword';
+
+export interface WeaponStep {
+  windup: number;
+  active: number;
+  recovery: number;
+  dmgMult: number; // multiplies weapon raw + element damage
+  statusMult: number; // multiplies status buildup
+  range: number;
+  lunge: number; // forward step during the active frames (m)
+}
+
+export interface ChargeLevel {
+  time: number; // seconds held
+  dmgMult: number;
+  statusMult: number;
+  rangeBonus: number;
+  label: string;
+}
+
+export interface WeaponClass {
+  id: WeaponType;
+  name: string;
+  desc: string;
+  steps: WeaponStep[]; // 1 = single attack, >1 = combo chain
+  comboWindow: number; // seconds after recovery in which the next step continues the combo
+  charge?: { holdToCharge: number; levels: ChargeLevel[]; release: WeaponStep };
+}
+
+export const WEAPON_CLASSES: Record<WeaponType, WeaponClass> = {
+  sword: {
+    id: 'sword', name: 'Sword', desc: 'Balanced. One quick slash per tap.',
+    steps: [{ windup: 0.08, active: 0.11, recovery: 0.34, dmgMult: 1, statusMult: 1, range: 2.45, lunge: 0.55 }],
+    comboWindow: 0,
+  },
+  dagger: {
+    id: 'dagger', name: 'Daggers', desc: 'Very fast 4-hit combo. Small hits, big finisher. Short reach.',
+    steps: [
+      { windup: 0.04, active: 0.07, recovery: 0.15, dmgMult: 0.55, statusMult: 0.5, range: 1.9, lunge: 0.35 },
+      { windup: 0.04, active: 0.07, recovery: 0.15, dmgMult: 0.55, statusMult: 0.5, range: 1.9, lunge: 0.35 },
+      { windup: 0.04, active: 0.07, recovery: 0.17, dmgMult: 0.65, statusMult: 0.55, range: 1.95, lunge: 0.4 },
+      { windup: 0.06, active: 0.09, recovery: 0.34, dmgMult: 1.1, statusMult: 1.0, range: 2.1, lunge: 0.6 },
+    ],
+    comboWindow: 0.42,
+  },
+  greatsword: {
+    id: 'greatsword', name: 'Great Sword', desc: 'Slow, heavy swings. Tap to swing, or press and hold to charge a much stronger hit.',
+    steps: [{ windup: 0.42, active: 0.14, recovery: 0.62, dmgMult: 1.9, statusMult: 1.4, range: 3.0, lunge: 0.8 }],
+    comboWindow: 0,
+    charge: {
+      holdToCharge: 0.22,
+      levels: [
+        { time: 0.55, dmgMult: 2.9, statusMult: 2.0, rangeBonus: 0.3, label: 'CHARGED' },
+        { time: 1.15, dmgMult: 4.0, statusMult: 3.0, rangeBonus: 0.6, label: 'MAX CHARGE' },
+      ],
+      release: { windup: 0.1, active: 0.16, recovery: 0.7, dmgMult: 1.9, statusMult: 1.4, range: 3.0, lunge: 1.0 },
+    },
+  },
+};
 
 // ---------------------------------------------------------------- gear
 
@@ -338,23 +349,14 @@ export const SLOTS: { id: SlotId; label: string }[] = [
 
 export type SkillPoints = Partial<Record<SkillId, number>>;
 
-/** Player weapon movesets — drive attack timing, combos and charge. */
-export type MovesetId = 'sword' | 'daggers' | 'greatsword';
-
-export const MOVESETS: Record<MovesetId, { name: string; short: string; color: string; desc: string }> = {
-  sword: { name: 'Sword', short: 'SWORD', color: '#e8e8ee', desc: 'Balanced single hits.' },
-  daggers: { name: 'Daggers', short: 'DAGGERS', color: '#7ff3e8', desc: 'Very fast 3-hit combos.' },
-  greatsword: { name: 'Great Sword', short: 'GREATSWORD', color: '#ffb43c', desc: 'Slow, heavy — hold to charge a big hit.' },
-};
-
 export interface GearDef {
   id: string;
   slot: SlotId;
   name: string;
   desc: string;
-  /** WEAPONS ONLY: moveset that drives attack timing / combos / charge. */
-  moveset?: MovesetId;
-  /** WEAPONS ONLY: plain raw damage per hit. */
+  /** WEAPONS ONLY: weapon class (sword / dagger / greatsword). */
+  wtype?: WeaponType;
+  /** WEAPONS ONLY: plain raw damage (per full-strength hit; the class scales it per swing). */
   damage?: number;
   /** WEAPONS ONLY: elemental damage per hit (scaled by enemy weakness)... */
   element?: { type: ElementType; value: number };
@@ -362,7 +364,7 @@ export interface GearDef {
   status?: { type: AilmentType; value: number };
   /** ARMOR / TRINKETS ONLY: 1-3 skills (points add up across all gear). */
   skills?: SkillPoints;
-  cost: Partial<Record<PartId, number>>; // empty = starter (free, owned from the start)
+  cost: Record<PartId, number>; // empty = starter (free, owned from the start)
 }
 
 type SetPiece = { slot: SlotId; label: string; w: number };
@@ -379,46 +381,47 @@ interface ArmorSet {
   key: string;
   name: string;
   common: PartId;
-  rare: PartId;
+  uncommon: PartId;
+  rare: PartId; // only the chest needs it
   desc: string;
   skills: Record<string, SkillPoints>; // per slot, 1-3 skills each
 }
 
 const armorSets: ArmorSet[] = [
   {
-    key: 'sentinel', name: 'Sentinel', common: 'sentinel_plate', rare: 'sentinel_core',
-    desc: 'Control and guard: paralysis, defense, mobility.',
+    key: 'fangmaw', name: 'Fangmaw', common: 'wolf_pelt', uncommon: 'sharp_fang', rare: 'alpha_claw',
+    desc: 'Agile striker: damage, element, dodge and counters.',
     skills: {
-      helm: { paralysis_up: 1, defense_up: 1 },
-      shoulders: { defense_up: 1, health_boost: 1 },
-      chest: { paralysis_up: 2, defense_up: 1, health_boost: 1 },
-      legs: { defense_up: 1, evade_extender: 1 },
-      boots: { evade_extender: 1 },
-      arms: { paralysis_up: 1, attack_up: 1 },
-    },
-  },
-  {
-    key: 'berserker', name: 'Berserker', common: 'berserker_hide', rare: 'berserker_fang',
-    desc: 'Offense: raw damage, poison, element.',
-    skills: {
-      helm: { attack_up: 1, poison_up: 1 },
+      helm: { attack_up: 1, evade_extender: 1 },
       shoulders: { attack_up: 1, element_up: 1 },
-      chest: { attack_up: 2, poison_up: 1, toxin_dmg: 1 },
-      legs: { element_up: 1, evade_extender: 1 },
-      boots: { evade_extender: 1, attack_up: 1 },
-      arms: { poison_up: 1, toxin_dmg: 1 },
+      chest: { attack_up: 2, counter_boost: 1, evade_extender: 1 },
+      legs: { evade_extender: 1, element_up: 1 },
+      boots: { evade_extender: 2 },
+      arms: { attack_up: 1, counter_boost: 1 },
     },
   },
   {
-    key: 'colossus', name: 'Colossus', common: 'colossus_bone', rare: 'colossus_shard',
-    desc: 'Heavy: stagger, health, counters.',
+    key: 'rockhide', name: 'Rockhide', common: 'rubble_chunk', uncommon: 'granite_plate', rare: 'core_shard',
+    desc: 'Bulwark: stagger, health and defense.',
     skills: {
       helm: { stagger_up: 1, health_boost: 1 },
-      shoulders: { health_boost: 1, defense_up: 1 },
+      shoulders: { defense_up: 1, health_boost: 1 },
       chest: { stagger_up: 2, health_boost: 2, defense_up: 1 },
-      legs: { stagger_up: 1, counter_boost: 1 },
+      legs: { stagger_up: 1, defense_up: 1 },
       boots: { health_boost: 1 },
       arms: { stagger_up: 1, counter_boost: 1 },
+    },
+  },
+  {
+    key: 'venomtail', name: 'Venomtail', common: 'chitin_scrap', uncommon: 'venom_sac', rare: 'stinger_tip',
+    desc: 'Status specialist: poison, paralysis and toxins.',
+    skills: {
+      helm: { poison_up: 1, paralysis_up: 1 },
+      shoulders: { poison_up: 1, toxin_dmg: 1 },
+      chest: { poison_up: 2, toxin_dmg: 1, paralysis_up: 1 },
+      legs: { paralysis_up: 1, evade_extender: 1 },
+      boots: { evade_extender: 1 },
+      arms: { toxin_dmg: 1, attack_up: 1 },
     },
   },
 ];
@@ -426,54 +429,62 @@ const armorSets: ArmorSet[] = [
 const armor: GearDef[] = [];
 for (const s of armorSlots) {
   for (const set of armorSets) {
+    const cost: Record<PartId, number> = {
+      [set.common]: s.slot === 'chest' ? 4 : s.slot === 'boots' ? 2 : Math.round(2 * s.w) + 1,
+      [set.uncommon]: s.slot === 'chest' ? 2 : s.slot === 'boots' ? 1 : Math.max(1, Math.round(1.2 * s.w)),
+    };
+    if (s.slot === 'chest') cost[set.rare] = 1;
     armor.push({
       id: `${set.key}_${s.slot}`,
       slot: s.slot,
       name: `${set.name} ${s.label}`,
       desc: set.desc,
       skills: set.skills[s.slot],
-      cost: { [set.common]: Math.max(1, Math.round(2 * s.w)), [set.rare]: 1 },
+      cost,
     });
   }
 }
 
+const W = (
+  id: string, name: string, desc: string, wtype: WeaponType, damage: number,
+  fx: { element?: GearDef['element']; status?: GearDef['status'] }, cost: Record<PartId, number>
+): GearDef => ({ id, slot: 'weapon', name, desc, wtype, damage, ...fx, cost });
+
 export const GEAR: GearDef[] = [
-  // ---- weapons: damage per hit + (element OR status), moveset drives the feel
-  { id: 'iron_blade', slot: 'weapon', name: 'Iron Blade', desc: 'Standard issue. Honest steel, no frills.',
-    moveset: 'sword', damage: 10, cost: {} },
-  { id: 'twin_shivs', slot: 'weapon', name: 'Twin Shivs', desc: 'Rusted spikes. Chains three fast cuts.',
-    moveset: 'daggers', damage: 4.5, cost: { berserker_hide: 2, beast_bone: 3 } },
-  { id: 'bone_cleaver', slot: 'weapon', name: 'Bone Cleaver', desc: 'A door of a blade. Hold to charge the swing.',
-    moveset: 'greatsword', damage: 10.5, cost: { colossus_bone: 3, beast_bone: 4 } },
-  { id: 'venom_fangs', slot: 'weapon', name: 'Venom Fangs', desc: 'Bathed in beast venom, quick as a bite.',
-    moveset: 'daggers', damage: 4.5, status: { type: 'poison', value: 16 }, cost: { berserker_fang: 3, venom_gland: 1 } },
-  { id: 'thunder_edges', slot: 'weapon', name: 'Thunder Edges', desc: 'Twin arcs that crackle on contact.',
-    moveset: 'daggers', damage: 4.5, element: { type: 'thunder', value: 7 }, cost: { sentinel_gear: 2, sentinel_core: 1 } },
-  { id: 'storm_sabre', slot: 'weapon', name: 'Storm Sabre', desc: 'Charged with a Sentinel Core.',
-    moveset: 'sword', damage: 9, status: { type: 'paralysis', value: 28 }, cost: { sentinel_core: 2, sentinel_plate: 3 } },
-  { id: 'tide_saber', slot: 'weapon', name: 'Tide Saber', desc: 'Cold and fluid.',
-    moveset: 'sword', damage: 10, element: { type: 'water', value: 15 }, cost: { colossus_shard: 2, sentinel_plate: 2 } },
-  { id: 'flame_greatblade', slot: 'weapon', name: 'Flame Greatblade', desc: 'Forged in beast fire. Charges like a furnace.',
-    moveset: 'greatsword', damage: 10.5, element: { type: 'fire', value: 18 }, cost: { berserker_fang: 2, berserker_heart: 1 } },
-  { id: 'colossus_maul', slot: 'weapon', name: 'Colossus Maul', desc: 'Crushing weight. Breaks posture.',
-    moveset: 'greatsword', damage: 11, status: { type: 'stagger', value: 42 }, cost: { colossus_shard: 2, mountain_heart: 1 } },
-  // ---- armor (skills only)
+  // ======== SWORDS (balanced, single slash)
+  W('iron_blade', 'Iron Blade', 'Standard issue. Honest steel, no frills.', 'sword', 10, {}, {}),
+  W('venom_fang', 'Venom Fang', 'Bathed in scorpion venom.', 'sword', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 2, stinger_tip: 1 }),
+  W('storm_sabre', 'Storm Sabre', 'Charged with a golem core.', 'sword', 9, { status: { type: 'paralysis', value: 28 } }, { core_shard: 1, granite_plate: 2, arcane_dust: 1 }),
+  W('flame_blade', 'Flame Blade', 'Quenched in wolf blood, burns anyway.', 'sword', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, alpha_claw: 1 }),
+  W('tide_saber', 'Tide Saber', 'Cold and fluid.', 'sword', 10, { element: { type: 'water', value: 14 } }, { arcane_dust: 2, beast_sinew: 2, iron_scrap: 2 }),
+  W('thunder_edge', 'Thunder Edge', 'Crackles on contact.', 'sword', 10, { element: { type: 'thunder', value: 14 } }, { core_shard: 2, granite_plate: 2, beast_sinew: 1 }),
+  W('deathstalker_blade', 'Deathstalker Blade', 'Legendary venom blade. Poison builds in two hits.', 'sword', 12, { status: { type: 'poison', value: 60 } }, { deathstalker_stinger: 1, obsidian_carapace: 2, venom_sac: 4 }),
+
+  // ======== DAGGERS (fast 4-hit combo, short reach)
+  W('hunter_daggers', "Hunter's Daggers", 'Light twin blades. Fast and plain.', 'dagger', 9, {}, { wolf_pelt: 3, iron_scrap: 2 }),
+  W('viper_fangs', 'Viper Fangs', 'Every cut leaves venom behind.', 'dagger', 8, { status: { type: 'poison', value: 30 } }, { venom_sac: 2, sharp_fang: 2, stinger_tip: 1 }),
+  W('ember_claws', 'Ember Claws', 'Glowing alpha claws, lashed to the grip.', 'dagger', 9, { element: { type: 'fire', value: 13 } }, { alpha_claw: 2, sharp_fang: 3, wolf_pelt: 2 }),
+  W('moonfang_daggers', 'Moonfang Daggers', 'Legendary. Lightning dances along the edge.', 'dagger', 11, { element: { type: 'thunder', value: 22 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
+
+  // ======== GREAT SWORDS (slow, tap = swing, hold = charge)
+  W('ironbound_greatsword', 'Ironbound Greatsword', 'Slab of iron on a long grip.', 'greatsword', 14, {}, { rubble_chunk: 4, iron_scrap: 3, granite_plate: 1 }),
+  W('golem_crusher', 'Golem Crusher', 'Crushing weight. Breaks posture.', 'greatsword', 15, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, core_shard: 2, rubble_chunk: 4 }),
+  W('magma_greatsword', 'Magma Greatsword', 'Still molten at the core.', 'greatsword', 14, { element: { type: 'fire', value: 20 } }, { magma_heart: 1, core_shard: 2, granite_plate: 3 }),
+  W('tidebreaker', 'Tidebreaker', 'Heavy as a wave.', 'greatsword', 14, { element: { type: 'water', value: 20 } }, { arcane_dust: 3, wyrm_scale: 1, granite_plate: 3 }),
+
+  // ======== ARMOR (skills only)
   ...armor,
-  // ---- trinkets (skills only)
-  { id: 'power_charm', slot: 'trinket', name: 'Power Charm', desc: 'Raw power.',
-    skills: { attack_up: 2 }, cost: { sentinel_plate: 3, sentinel_gear: 1 } },
-  { id: 'elemental_charm', slot: 'trinket', name: 'Elemental Charm', desc: 'Sharpens elemental weapons.',
-    skills: { element_up: 2, attack_up: 1 }, cost: { monster_gem: 1, sentinel_gear: 1, colossus_shard: 1 } },
-  { id: 'venom_charm', slot: 'trinket', name: 'Venom Charm', desc: 'For poison builds.',
-    skills: { poison_up: 2, toxin_dmg: 1 }, cost: { venom_gland: 1, beast_blood: 2 } },
-  { id: 'static_charm', slot: 'trinket', name: 'Static Charm', desc: 'For paralysis builds.',
-    skills: { paralysis_up: 2 }, cost: { sentinel_core: 2 } },
-  { id: 'titan_charm', slot: 'trinket', name: 'Titan Charm', desc: 'For stagger builds.',
-    skills: { stagger_up: 2, counter_boost: 1 }, cost: { colossus_shard: 2, mountain_heart: 1 } },
-  { id: 'phantom_charm', slot: 'trinket', name: 'Phantom Charm', desc: 'Dodge masters.',
-    skills: { evade_extender: 2, counter_boost: 1 }, cost: { berserker_fang: 2, monster_gem: 2 } },
-  { id: 'vital_charm', slot: 'trinket', name: 'Vital Charm', desc: 'Tough as nails.',
-    skills: { health_boost: 2, defense_up: 1 }, cost: { berserker_hide: 3, beast_blood: 1 } },
+
+  // ======== TRINKETS (skills only)
+  { id: 'power_charm', slot: 'trinket', name: 'Power Charm', desc: 'Raw power.', skills: { attack_up: 2 }, cost: { iron_scrap: 3, sharp_fang: 1 } },
+  { id: 'elemental_charm', slot: 'trinket', name: 'Elemental Charm', desc: 'Sharpens elemental weapons.', skills: { element_up: 2, attack_up: 1 }, cost: { arcane_dust: 1, alpha_claw: 1 } },
+  { id: 'venom_charm', slot: 'trinket', name: 'Venom Charm', desc: 'For poison builds.', skills: { poison_up: 2, toxin_dmg: 1 }, cost: { venom_sac: 2, chitin_scrap: 2 } },
+  { id: 'static_charm', slot: 'trinket', name: 'Static Charm', desc: 'For paralysis builds.', skills: { paralysis_up: 2 }, cost: { core_shard: 1, granite_plate: 1 } },
+  { id: 'titan_charm', slot: 'trinket', name: 'Titan Charm', desc: 'For stagger builds.', skills: { stagger_up: 2, counter_boost: 1 }, cost: { rubble_chunk: 3, granite_plate: 2 } },
+  { id: 'phantom_charm', slot: 'trinket', name: 'Phantom Charm', desc: 'Dodge masters.', skills: { evade_extender: 2, counter_boost: 1 }, cost: { sharp_fang: 2, beast_sinew: 2 } },
+  { id: 'vital_charm', slot: 'trinket', name: 'Vital Charm', desc: 'Tough as nails.', skills: { health_boost: 2, defense_up: 1 }, cost: { wolf_pelt: 3, beast_sinew: 1 } },
+  { id: 'wyrm_charm', slot: 'trinket', name: 'Wyrm Charm', desc: 'Epic all-rounder.', skills: { attack_up: 2, element_up: 2, defense_up: 1 }, cost: { wyrm_scale: 2, arcane_dust: 2 } },
+  { id: 'elder_charm', slot: 'trinket', name: 'Elder Charm', desc: 'Legendary. Masters of the arena wear this.', skills: { attack_up: 3, counter_boost: 2, evade_extender: 2 }, cost: { elder_essence: 1, packlord_mane: 1, obsidian_carapace: 1 } },
 ];
 
 export function gearById(id: string): GearDef | undefined {

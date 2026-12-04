@@ -129,7 +129,7 @@ export class DebugOverlay {
   }
 
   /** Draw wireframe shapes for live hitboxes + player attack reach. */
-  updateHitboxes(hb: HitboxSample | null, playerAttackActive: boolean, playerPos: THREE.Vector3, playerFacing: number, enemyPos: THREE.Vector3, playerRange: number): void {
+  updateHitboxes(hb: HitboxSample | null, playerAttackActive: boolean, playerPos: THREE.Vector3, playerFacing: number, enemyPos: THREE.Vector3, reach: number): void {
     if (!this.visible) return;
     // clear previous frame's viz
     for (const c of [...this.hbGroup.children]) {
@@ -178,7 +178,7 @@ export class DebugOverlay {
 
     // player attack reach indicator while attacking
     if (playerAttackActive) {
-      const geo = new THREE.RingGeometry(playerRange + CONFIG.enemy.radius - 0.05, playerRange + CONFIG.enemy.radius, 48);
+      const geo = new THREE.RingGeometry(reach - 0.05, reach, 48);
       const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.5 });
       const m = new THREE.Mesh(geo, mat);
       m.position.set(playerPos.x, 0.06, playerPos.z);
@@ -221,8 +221,6 @@ export class DebugOverlay {
       `  next attack allowed in ${Math.max(0, e.nextAttackAllowedAt - ctx.simTime).toFixed(2)}s`,
       ``,
       `PLAYER`,
-      `  moveset: ${p.moveset.toUpperCase()}${p.moveset === 'daggers' ? ` combo ${p.comboStage + 1}/3${p.comboChainOpen ? ' (chain open)' : ''}` : ''}${p.chargePhase === 'charging' ? ` charging ${(p.chargeFrac * 100).toFixed(0)}%` : ''}`,
-      `  swing mult: dmg x${p.swingDamageMult.toFixed(2)}  stagger x${p.swingStaggerMult.toFixed(2)}  reach ${(p.attackRange).toFixed(2)}`,
       `  dodge: ${p.dodgePhase.toUpperCase()}${p.dodgePhase !== 'none' ? ` (${p.dodgePhaseT.toFixed(2)}s, dir: ${p.dodgeDirLabel})` : ''}`,
       `  invulnerable: ${inv ? 'YES' : 'no'}`,
       `  attack: ${p.attackPhase.toUpperCase()}${p.attackPhase !== 'none' ? ` (${p.attackPhaseT.toFixed(2)}s)` : ''}`,

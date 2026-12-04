@@ -1,22 +1,14 @@
 /**
- * Player: pure white capsule. Controls: LMB attack (tap / hold for greatsword
- * charge), WASD directional dodge.
- *
- * MOVINGSETS (from the equipped weapon, CONFIG.player.movesets):
- *   sword      — balanced single hits
- *   daggers    — very fast 3-hit combos (third hit is a finisher)
- *   greatsword — slow heavy swings; hold LMB to charge a big hit
- *
- * AUTO STEP-IN: when an attack starts out of range, the player automatically
- * steps toward the enemy until inside hit range (capped per swing).
- *
+ * Player: pure white capsule. Controls: LMB attack, WASD directional dodge.
  * Dodge = startup (no i-frames) -> active (invulnerable) -> recovery.
  * Attack = windup -> active (hit window) -> recovery (cooldown, anti-mash).
+ *
+ * All timings come from CONFIG; every phase is exposed for the debug HUD.
  */
 import * as THREE from 'three';
-import { CONFIG, movesetConfig, type MovesetConfig } from './config';
+import { CONFIG } from './config';
 import { dodgeDirFromKey, dodgeDirFromScreen, dodgeSpeedAt } from './combat-math';
-import type { MovesetId } from './data';
+import { WEAPON_CLASSES, type WeaponClass, type WeaponStep, type WeaponType } from './data';
 import type { Effects } from './effects';
 import type { CameraController } from './camera-controller';
 
@@ -24,25 +16,23 @@ export type DodgeKey = 'forward' | 'back' | 'left' | 'right';
 /** A dodge request: a WASD key, or a screen-space swipe vector (sy: down is +). */
 export type DodgeInput = DodgeKey | { sx: number; sy: number };
 export type DodgePhase = 'none' | 'startup' | 'active' | 'recovery';
-export type AttackPhase = 'none' | 'windup' | 'active' | 'recovery';
+export type AttackPhase = 'none' | 'approach' | 'charge' | 'windup' | 'active' | 'recovery';
 
-export interface AttackSwingInfo {
-  moveset: MovesetId;
-  comboStage: number; // daggers combo stage of THIS swing
-  charged: boolean; // greatsword fully-or-partially charged swing
-  chargeFrac: number; // 0..1
+/** Numbers for the swing currently in progress (read by Game when the hit lands). */
+export interface CurrentHit {
+  range: number;
+  dmgMult: number;
+  statusMult: number;
+  label: string; // '', 'CHARGED', 'MAX CHARGE', 'FINISHER'
+  step: number;
 }
 
 export interface PlayerEvents {
-  onAttackActive: (info: AttackSwingInfo) => void;
+  onAttackActive: () => void;
   onDodgeStart: (dir: THREE.Vector3) => void;
   onInvulnChange: (invuln: boolean) => void;
-  onChargeStart: () => void;
-  onChargeReady: () => void;
+  onChargeLevel?: (level: number) => void;
 }
-
-/** How long an attack windup may hold while the auto step-in closes the gap. */
-const ATTACK_HOLD_MAX = 1.1;
 
 export class Player {
   group = new THREE.Group(); // world position container
@@ -55,7 +45,6 @@ export class Player {
 
   // gear-derived stats (set by Game from the equipped loadout)
   iframeBonus = 0;
-  moveset: MovesetId = 'sword';
 
   // dodge state
   dodgePhase: DodgePhase = 'none';
@@ -68,68 +57,55 @@ export class Player {
   attackPhase: AttackPhase = 'none';
   attackPhaseT = 0;
   attackHasHit = false;
-
-  // daggers combo
-  comboStage = 0; // stage of the CURRENT swing (0..2)
-  private comboChainUntil = 0; // real-time window to chain into next stage
-  get comboChainOpen(): boolean {
-    return this.moveset === 'daggers' && performance.now() / 1000 < this.comboChainUntil;
-  }
-
-  // greatsword charge
-  chargePhase: 'none' | 'charging' = 'none';
+  weaponClass: WeaponClass = WEAPON_CLASSES.sword;
+  currentHit: CurrentHit = { range: 2.45, dmgMult: 1, statusMult: 1, label: '', step: 0 };
+  private curStep: WeaponStep = WEAPON_CLASSES.sword.steps[0];
+  private comboStep = 0;
+  private comboT = 0;
+  private approachT = 0;
+  // charge (great sword)
+  private pressed = false;
+  private holdT = 0;
   chargeT = 0;
-  chargeFrac = 0; // 0..1 while charging
-  private chargeReadyFired = false;
-  private chargedFrac = 0; // resolved at release
-  chargedSwing = false;
-
-  // resolved per-swing multipliers (read by Game during the active window)
-  swingDamageMult = 1;
-  swingStaggerMult = 1;
-  swingRangeBonus = 0;
+  chargeLevel = -1; // -1 = not yet charged
+  private releaseMode: 'step' | 'charged' = 'step';
 
   // input buffers (real-time expiry, consumed by state machine)
   private bufferedDodge: { key: DodgeInput; expires: number } | null = null;
   private bufferedAttack = 0;
+  private enemyRadius = 0.62;
 
   private fwd2 = new THREE.Vector2(0, 1);
   private counterGlow = 0;
-  private bodyMat: THREE.MeshStandardMaterial;
-  private chargeMat: THREE.MeshBasicMaterial;
-  private chargeRing!: THREE.Mesh;
 
   constructor(scene: THREE.Scene, private fx: Effects, private camCtl: CameraController, private events: PlayerEvents) {
     // pure white capsule, no features, no equipment
     const capsuleGeo = new THREE.CapsuleGeometry(CONFIG.player.radius, CONFIG.player.capsuleHeight - 2 * CONFIG.player.radius, 8, 16);
-    this.bodyMat = new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.35,
       metalness: 0.0,
       emissive: 0xffffff,
       emissiveIntensity: 0.08,
     });
-    const mesh = new THREE.Mesh(capsuleGeo, this.bodyMat);
+    const mesh = new THREE.Mesh(capsuleGeo, mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.body.add(mesh);
 
     // counterattack indicator ring (hidden until window opens)
     const ringGeo = new THREE.TorusGeometry(0.72, 0.035, 8, 40);
-    this.chargeMat = new THREE.MeshBasicMaterial({ color: 0xffb43c, transparent: true, opacity: 0.0, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mat = new THREE.MeshBasicMaterial({ color: 0x36e0d8, transparent: true, opacity: 0.0, depthWrite: false });
-    const ring = new THREE.Mesh(ringGeo, mat);
+    this.counterMat = new THREE.MeshBasicMaterial({ color: 0x36e0d8, transparent: true, opacity: 0.0, depthWrite: false });
+    const ring = new THREE.Mesh(ringGeo, this.counterMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.06;
     this.group.add(ring);
-    this.counterMat = mat;
 
-    // greatsword charge ring (grows + brightens while charging)
-    const chargeGeo = new THREE.TorusGeometry(0.8, 0.05, 8, 48);
-    this.chargeRing = new THREE.Mesh(chargeGeo, this.chargeMat);
+    // charge ring (great sword)
+    this.chargeMat = new THREE.MeshBasicMaterial({ color: 0xffb020, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+    this.chargeRing = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.05, 8, 48), this.chargeMat);
     this.chargeRing.rotation.x = -Math.PI / 2;
     this.chargeRing.position.y = 0.08;
-    this.chargeRing.visible = false;
     this.group.add(this.chargeRing);
 
     this.group.add(this.body);
@@ -137,20 +113,23 @@ export class Player {
   }
 
   private counterMat: THREE.MeshBasicMaterial;
-
-  private get movesetCfg(): MovesetConfig {
-    return movesetConfig(this.moveset);
-  }
-
-  /** Effective melee reach of the current swing (center-to-center). */
-  get attackRange(): number {
-    return this.movesetCfg.range + this.swingRangeBonus;
-  }
+  private chargeMat: THREE.MeshBasicMaterial;
+  private chargeRing: THREE.Mesh;
 
   // ---------------- input (called by Game) ----------------
 
+  setWeapon(t: WeaponType): void {
+    this.weaponClass = WEAPON_CLASSES[t];
+    this.curStep = this.weaponClass.steps[0];
+    this.comboStep = 0;
+    this.comboT = 0;
+    this.cancelAttack();
+  }
+
   requestDodge(key: DodgeInput): void {
     const now = performance.now() / 1000;
+    // dodge cancels the approach dash and a held charge
+    if (this.attackPhase === 'approach' || this.attackPhase === 'charge') this.cancelAttack();
     if (this.canStartDodge()) {
       this.beginDodge(key);
     } else {
@@ -158,47 +137,68 @@ export class Player {
     }
   }
 
-  /** LMB press / touch start. Sword + daggers attack instantly; greatsword begins charging. */
+  /** Quick attack input (tap / click of a non-charge weapon). */
+  requestAttack(): void {
+    if (this.canStartAttack()) {
+      this.beginAttack();
+    } else {
+      this.bufferedAttack = performance.now() / 1000 + CONFIG.player.attackInputBuffer;
+    }
+  }
+
+  /** Attack button pressed. Charge weapons wait to tell tap from hold; others attack at once. */
   pressAttack(): void {
-    if (this.dead) return;
-    if (this.moveset === 'greatsword') {
-      if (this.canStartAttack()) this.beginCharge();
-      else this.bufferedAttack = performance.now() / 1000 + this.movesetCfg.inputBuffer; // buffered as a plain swing
+    if (!this.weaponClass.charge) {
+      this.requestAttack();
       return;
     }
-    this.requestAttack();
+    this.pressed = true;
+    this.holdT = 0;
   }
 
-  /** LMB release / touch end. Greatsword: unleash (charged if held, normal on quick tap). */
+  /** Attack button released: ends a charge (release strike) or counts as a tap. */
   releaseAttack(): void {
-    if (this.dead || this.moveset !== 'greatsword' || this.chargePhase !== 'charging') return;
-    const C = this.movesetCfg.charge!;
-    this.chargedFrac = this.chargeT >= C.min ? Math.min(1, this.chargeT / C.max) : 0;
-    this.chargedSwing = this.chargedFrac > 0;
-    this.chargePhase = 'none';
-    this.chargeT = 0;
-    this.chargeFrac = 0;
-    this.chargeRing.visible = false;
-    this.beginAttack();
+    if (!this.weaponClass.charge) return;
+    const wasPressed = this.pressed;
+    this.pressed = false;
+    if (this.attackPhase === 'charge') {
+      this.releaseCharge();
+    } else if (wasPressed && this.holdT < this.weaponClass.charge.holdToCharge) {
+      this.requestAttack(); // tap
+    }
   }
 
-  requestAttack(): void {
-    if (this.canStartAttack()) this.beginAttack();
-    else this.bufferedAttack = performance.now() / 1000 + this.movesetCfg.inputBuffer;
+  /** Touch: explicit hold start / cancel (swipe turns a hold into a dodge). */
+  beginHold(): void {
+    if (!this.weaponClass.charge) return;
+    this.pressed = true;
+    this.holdT = this.weaponClass.charge.holdToCharge;
+  }
+
+  cancelHold(): void {
+    this.pressed = false;
+    if (this.attackPhase === 'charge') this.cancelAttack();
+  }
+
+  private cancelAttack(): void {
+    if (this.attackPhase === 'approach' || this.attackPhase === 'charge') {
+      this.attackPhase = 'none';
+      this.attackPhaseT = 0;
+    }
+    this.chargeT = 0;
+    this.chargeLevel = -1;
+    this.chargeMat.opacity = 0;
   }
 
   private canStartDodge(): boolean {
-    // dodging is always allowed and CANCELS a greatsword charge
-    return !this.dead && this.dodgePhase === 'none' && this.attackPhase === 'none';
+    return !this.dead && this.dodgePhase === 'none' && (this.attackPhase === 'none');
   }
 
   private canStartAttack(): boolean {
-    return !this.dead && this.attackPhase === 'none' && this.dodgePhase === 'none' && this.chargePhase !== 'charging';
+    return !this.dead && this.attackPhase === 'none' && this.dodgePhase === 'none';
   }
 
   private beginDodge(key: DodgeInput): void {
-    // a dodge cancels a greatsword charge (no swing)
-    this.cancelCharge();
     // direction relative to the camera's current view (camera faces the enemy)
     this.camCtl.forwardXZ(this.fwd2);
     const d = typeof key === 'string'
@@ -212,56 +212,75 @@ export class Player {
     this.events.onDodgeStart(this.dodgeDir);
   }
 
-  /** Abort a greatsword charge without swinging (e.g. the touch became a swipe). */
-  cancelCharge(): void {
-    if (this.chargePhase !== 'charging') return;
-    this.chargePhase = 'none';
-    this.chargeT = 0;
-    this.chargeFrac = 0;
-    this.chargeReadyFired = false;
-    this.chargeRing.visible = false;
+  /** Pick the step (combo-aware), set its numbers and either dash in or start the windup. */
+  private beginAttack(): void {
+    const steps = this.weaponClass.steps;
+    this.comboStep = this.comboT > 0 && steps.length > 1 ? this.comboStep % steps.length : 0;
+    this.curStep = steps[this.comboStep];
+    const last = steps.length > 1 && this.comboStep === steps.length - 1;
+    this.currentHit = {
+      range: this.curStep.range,
+      dmgMult: this.curStep.dmgMult,
+      statusMult: this.curStep.statusMult,
+      label: last ? 'FINISHER' : '',
+      step: this.comboStep,
+    };
+    this.releaseMode = 'step';
+    this.startApproachOrWindup();
   }
 
   private beginCharge(): void {
-    this.chargePhase = 'charging';
-    this.chargeT = 0;
-    this.chargeFrac = 0;
-    this.chargeReadyFired = false;
-    this.chargedFrac = 0;
-    this.chargedSwing = false;
-    this.chargeRing.visible = true;
-    this.events.onChargeStart();
+    this.attackPhase = 'charge';
+    this.attackPhaseT = 0;
+    this.chargeT = this.holdT; // time already held counts toward the charge
+    this.chargeLevel = -1;
+    this.bufferedAttack = 0;
   }
 
-  private beginAttack(): void {
-    this.attackPhase = 'windup';
-    this.attackPhaseT = 0;
+  /** Fire the held great sword with whatever charge level was reached. */
+  private releaseCharge(): void {
+    const ch = this.weaponClass.charge!;
+    let lvl = -1;
+    ch.levels.forEach((l, i) => { if (this.chargeT >= l.time) lvl = i; });
+    const rel = ch.release;
+    this.curStep = rel;
+    if (lvl >= 0) {
+      const L = ch.levels[lvl];
+      this.currentHit = { range: rel.range + L.rangeBonus, dmgMult: L.dmgMult, statusMult: L.statusMult, label: L.label, step: 0 };
+    } else {
+      this.currentHit = { range: rel.range, dmgMult: rel.dmgMult, statusMult: rel.statusMult, label: '', step: 0 };
+    }
+    this.releaseMode = 'charged';
+    this.chargeT = 0;
+    this.chargeLevel = -1;
+    this.chargeMat.opacity = 0;
+    this.startApproachOrWindup();
+  }
+
+  private startApproachOrWindup(): void {
     this.attackHasHit = false;
     this.bufferedAttack = 0;
+    this.attackPhaseT = 0;
+    this.approachT = 0;
+    // out of reach? dash in first
+    const reach = this.currentHit.range + this.enemyRadius - CONFIG.player.approach.stopMargin;
+    const dist = Math.hypot(this.target.x - this.pos.x, this.target.z - this.pos.z);
+    this.attackPhase = dist > reach ? 'approach' : 'windup';
+  }
 
-    // resolve per-swing multipliers
-    const cfg = this.movesetCfg;
-    if (this.moveset === 'daggers' && cfg.combo) {
-      const now = performance.now() / 1000;
-      this.comboStage = now < this.comboChainUntil ? (this.comboStage + 1) % cfg.combo.stageMult.length : 0;
-      this.swingDamageMult = cfg.combo.stageMult[this.comboStage] ?? 1;
-      this.swingStaggerMult = this.swingDamageMult;
-      this.swingRangeBonus = this.comboStage === cfg.combo.stageMult.length - 1 ? 0.3 : 0; // finisher reaches further
-    } else if (this.moveset === 'greatsword' && cfg.charge) {
-      const frac = this.chargedFrac;
-      this.swingDamageMult = 1 + (cfg.charge.maxMult - 1) * frac;
-      this.swingStaggerMult = 1 + (cfg.charge.maxStaggerMult - 1) * frac;
-      this.swingRangeBonus = cfg.charge.rangeBonus * frac;
-    } else {
-      this.swingDamageMult = 1;
-      this.swingStaggerMult = 1;
-      this.swingRangeBonus = 0;
-    }
+  private target = new THREE.Vector3(0, 0, 5.5);
+
+  /** Live reference to the enemy position (used to decide whether to dash in when attacking). */
+  setTarget(pos: THREE.Vector3, radius: number): void {
+    this.target = pos;
+    this.enemyRadius = radius;
   }
 
   // ---------------- simulation ----------------
 
-  update(dt: number, enemyPos: THREE.Vector3): void {
+  update(dt: number, enemyPos: THREE.Vector3, enemyRadius = 0.62): void {
+    this.enemyRadius = enemyRadius;
+    this.target = enemyPos;
     if (this.dead) {
       this.pos.y = Math.max(this.pos.y - dt * 2, 0);
       this.group.rotation.z = THREE.MathUtils.lerp(this.group.rotation.z, Math.PI / 2.2, Math.min(1, dt * 3));
@@ -273,32 +292,10 @@ export class Player {
     const face = Math.atan2(enemyPos.x - this.pos.x, enemyPos.z - this.pos.z);
     this.group.rotation.y = face;
 
-    this.updateCharge(dt, enemyPos);
     this.updateDodge(dt);
     this.updateAttack(dt, enemyPos);
     this.clampToArena();
     this.syncMesh();
-  }
-
-  private updateCharge(dt: number, enemyPos: THREE.Vector3): void {
-    if (this.chargePhase !== 'charging') return;
-    const C = this.movesetCfg.charge!;
-    this.chargeT += dt;
-    this.chargeFrac = Math.min(1, this.chargeT / C.max);
-    if (!this.chargeReadyFired && this.chargeFrac >= 1) {
-      this.chargeReadyFired = true;
-      this.events.onChargeReady();
-    }
-    // slow drift toward the enemy while charging (keeps the weapon in play)
-    const dx = enemyPos.x - this.pos.x;
-    const dz = enemyPos.z - this.pos.z;
-    const d = Math.hypot(dx, dz);
-    const desired = this.movesetCfg.range + CONFIG.enemy.radius - 0.2;
-    if (d > desired && d > 0.001) {
-      const step = Math.min(2.2 * dt, d - desired);
-      this.pos.x += (dx / d) * step;
-      this.pos.z += (dz / d) * step;
-    }
   }
 
   private updateDodge(dt: number): void {
@@ -346,93 +343,79 @@ export class Player {
   }
 
   private updateAttack(dt: number, enemyPos: THREE.Vector3): void {
-    const A = this.movesetCfg;
+    const W = this.weaponClass;
+    // hold -> charge (great sword)
+    if (this.pressed && W.charge) {
+      this.holdT += dt;
+      if (this.attackPhase === 'none' && this.holdT >= W.charge.holdToCharge && this.canStartAttack()) this.beginCharge();
+    }
     if (this.attackPhase === 'none') {
+      if (this.comboT > 0) this.comboT -= dt;
       if (this.bufferedAttack && performance.now() / 1000 < this.bufferedAttack && this.canStartAttack()) {
         this.beginAttack();
       }
       return;
     }
+    const step = this.curStep;
     this.attackPhaseT += dt;
     switch (this.attackPhase) {
-      case 'windup': {
-        // AUTO STEP-IN: keep closing while the swing winds up. The windup
-        // HOLDS until the player is inside hit range (max ATTACK_HOLD_MAX),
-        // so an attack committed from any distance still connects.
-        this.autoStep(dt, enemyPos, A.range);
-        const gap = this.rangeGap(enemyPos, A.range);
-        const ready = this.attackPhaseT >= A.windup && (gap <= 0 || this.attackPhaseT >= A.windup + ATTACK_HOLD_MAX);
-        if (ready) {
-          this.attackPhase = 'active';
+      case 'charge': {
+        const lv = W.charge!.levels;
+        const before = this.chargeLevel;
+        this.chargeT = Math.min(this.chargeT + dt, lv[lv.length - 1].time + 0.4);
+        lv.forEach((l, i) => { if (this.chargeT >= l.time) this.chargeLevel = i; });
+        if (this.chargeLevel !== before) this.events.onChargeLevel?.(this.chargeLevel);
+        break;
+      }
+      case 'approach': {
+        const A = CONFIG.player.approach;
+        this.approachT += dt;
+        const dx = enemyPos.x - this.pos.x;
+        const dz = enemyPos.z - this.pos.z;
+        const d = Math.hypot(dx, dz) || 1;
+        const reach = this.currentHit.range + this.enemyRadius - A.stopMargin;
+        if (d > reach && this.approachT < A.maxTime) {
+          const move = Math.min(A.speed * dt, d - reach);
+          this.pos.x += (dx / d) * move;
+          this.pos.z += (dz / d) * move;
+        } else {
+          this.attackPhase = 'windup';
           this.attackPhaseT = 0;
-          this.events.onAttackActive({
-            moveset: this.moveset,
-            comboStage: this.comboStage,
-            charged: this.chargedSwing,
-            chargeFrac: this.chargedFrac,
-          });
         }
         break;
       }
+      case 'windup':
+        if (this.attackPhaseT >= step.windup) {
+          this.attackPhase = 'active';
+          this.attackPhaseT = 0;
+          this.events.onAttackActive();
+        }
+        break;
       case 'active':
-        // auto step-in keeps closing during the hit window too
-        this.autoStep(dt, enemyPos, A.range);
-        // small forward lunge step for reach + feel
-        const toEnemy = new THREE.Vector3(enemyPos.x - this.pos.x, 0, enemyPos.z - this.pos.z);
-        if (toEnemy.lengthSq() > 0.0001) toEnemy.normalize();
-        this.pos.addScaledVector(toEnemy, (A.lungeStep / A.active) * dt);
-        if (this.attackPhaseT >= A.active) {
+        // forward step during the swing: reach + feel
+        this.pos.addScaledVector(this.dodgeDir.set(enemyPos.x - this.pos.x, 0, enemyPos.z - this.pos.z).normalize(), (step.lunge / step.active) * dt);
+        if (this.attackPhaseT >= step.active) {
           this.attackPhase = 'recovery';
           this.attackPhaseT = 0;
         }
         break;
       case 'recovery':
-        if (this.attackPhaseT >= A.recovery) {
-          // daggers: open the chain window
-          if (this.moveset === 'daggers' && A.combo) {
-            this.comboChainUntil = performance.now() / 1000 + A.combo.window;
-          }
+        if (this.attackPhaseT >= step.recovery) {
           this.attackPhase = 'none';
           this.attackPhaseT = 0;
           this.attackHasHit = false;
-          this.chargedSwing = false;
-          this.chargedFrac = 0;
+          // combo bookkeeping
+          if (W.steps.length > 1 && this.releaseMode === 'step') {
+            const wasLast = this.comboStep >= W.steps.length - 1;
+            this.comboStep = wasLast ? 0 : this.comboStep + 1;
+            this.comboT = wasLast ? 0 : W.comboWindow;
+          } else {
+            this.comboStep = 0;
+            this.comboT = 0;
+          }
         }
         break;
     }
-  }
-
-  /** Distance beyond hit range to the enemy (0 when already in range). */
-  private rangeGap(enemyPos: THREE.Vector3, range: number): number {
-    const d = Math.hypot(enemyPos.x - this.pos.x, enemyPos.z - this.pos.z);
-    return Math.max(0, d - (range + CONFIG.enemy.radius - 0.12));
-  }
-
-  /**
-   * AUTO STEP-IN: once an attack is committed, the player automatically moves
-   * into hit range of the enemy — from ANY gap. The speed adapts so the
-   * player arrives by the end of the active window (capped at 18 m/s).
-   */
-  private autoStep(dt: number, enemyPos: THREE.Vector3, range: number): void {
-    const A = this.movesetCfg;
-    const dx = enemyPos.x - this.pos.x;
-    const dz = enemyPos.z - this.pos.z;
-    const d = Math.hypot(dx, dz);
-    const desired = range + CONFIG.enemy.radius - 0.12;
-    if (d <= desired || d < 0.001) return;
-    const gap = d - desired;
-    // while the windup holds, close at full speed; once active, arrive by the
-    // end of the hit window
-    const timeLeft = this.attackPhase === 'windup'
-      ? Math.max(0, A.windup - this.attackPhaseT) + A.active
-      : Math.max(0, A.active - this.attackPhaseT);
-    const speed = this.attackPhase === 'windup' && this.attackPhaseT > A.windup
-      ? 18 // holding the windup: sprint
-      : Math.min(Math.max(gap / Math.max(timeLeft, 0.05), A.autoStepSpeed), 18);
-    const step = Math.min(speed * dt, gap);
-    if (step <= 0) return;
-    this.pos.x += (dx / d) * step;
-    this.pos.z += (dz / d) * step;
   }
 
   private clampToArena(): void {
@@ -469,36 +452,28 @@ export class Player {
       this.body.position.y = -0.12 * Math.sin(Math.min(t, 1) * Math.PI); // slight crouch
     }
 
-    // attack pose per moveset
-    if (this.attackPhase === 'windup') {
-      if (this.moveset === 'greatsword') this.body.rotation.x = -0.22 * (this.chargedSwing ? 1.4 : 1); // big wind-up back
-      else if (this.moveset === 'daggers') {
-        this.body.rotation.x = 0.08;
-        this.body.rotation.z = (this.comboStage % 2 === 0 ? 1 : -1) * 0.16; // alternate slashes
-      } else this.body.rotation.x = 0.12;
-    } else if (this.attackPhase === 'active') {
-      if (this.moveset === 'greatsword') this.body.rotation.x = -0.55 * (this.chargedSwing ? 1.35 : 1);
-      else if (this.moveset === 'daggers') {
-        this.body.rotation.x = -0.3;
-        this.body.rotation.z = (this.comboStage % 2 === 0 ? -1 : 1) * 0.24;
-      } else this.body.rotation.x = -0.5;
-    } else if (this.attackPhase === 'recovery') {
-      const k = 1 - this.attackPhaseT / this.movesetCfg.recovery;
-      this.body.rotation.x = 0.25 * k;
-    }
+    // attack poses
+    const step = this.curStep;
+    if (this.attackPhase === 'charge') {
+      const lv = this.weaponClass.charge!.levels;
+      const f = Math.min(1, this.chargeT / lv[lv.length - 1].time);
+      this.body.rotation.x = 0.25 + 0.2 * f; // wind up back, crouch low
+      this.body.position.y = -0.1 - 0.12 * f;
+    } else if (this.attackPhase === 'approach') this.body.rotation.x = -0.45;
+    else if (this.attackPhase === 'windup') this.body.rotation.x = 0.12;
+    else if (this.attackPhase === 'active') {
+      const sway = this.weaponClass.id === 'dagger' ? (this.comboStep % 2 ? 0.35 : -0.35) : 0;
+      this.body.rotation.x = -0.5;
+      this.body.rotation.z = sway;
+    } else if (this.attackPhase === 'recovery') this.body.rotation.x = 0.25 * (1 - this.attackPhaseT / step.recovery);
 
-    // charge stance + growing gold ring
-    if (this.chargePhase === 'charging') {
-      this.body.position.y = -0.06;
-      this.body.rotation.x = -0.1 * this.chargeFrac;
-      const s = 0.85 + 0.35 * this.chargeFrac;
-      this.chargeRing.scale.setScalar(s);
-      this.chargeMat.opacity = 0.25 + 0.65 * this.chargeFrac + (this.chargeFrac >= 1 ? 0.25 * Math.sin(performance.now() / 60) : 0);
-      this.chargeRing.rotation.z += 0.15;
-      this.bodyMat.emissiveIntensity = 0.08 + 0.5 * this.chargeFrac;
-    } else {
-      this.bodyMat.emissiveIntensity = THREE.MathUtils.lerp(this.bodyMat.emissiveIntensity, 0.08, 0.2);
-      if (!this.chargeRing.visible) this.chargeMat.opacity = 0;
+    // charge ring: grows and heats up with the charge level
+    if (this.attackPhase === 'charge') {
+      const lv = this.weaponClass.charge!.levels;
+      const f = Math.min(1, this.chargeT / lv[lv.length - 1].time);
+      this.chargeRing.scale.setScalar(0.5 + f * 0.9);
+      this.chargeMat.opacity = 0.3 + 0.5 * f;
+      this.chargeMat.color.setHex(this.chargeLevel >= 1 ? 0xff3a18 : this.chargeLevel === 0 ? 0xff9a20 : 0xffe08a);
     }
 
     // counter glow ring
@@ -530,16 +505,19 @@ export class Player {
       this.dodgePhase = 'none';
       this.attackPhase = 'none';
       this.invulnerable = false;
-      this.chargePhase = 'none';
-      this.chargeRing.visible = false;
     }
   }
 
-  /** Apply gear: max HP, dodge i-frame bonus, weapon moveset. */
-  applyGear(hpBonus: number, iframes: number, moveset: MovesetId): void {
+  /** Taking a hit knocks you out of a held charge / approach dash. */
+  interrupt(): void {
+    if (this.attackPhase === 'charge' || this.attackPhase === 'approach') this.cancelAttack();
+    this.pressed = false;
+  }
+
+  /** Apply gear: max HP and dodge i-frame bonus. */
+  applyGear(hpBonus: number, iframes: number): void {
     this.maxHp = CONFIG.player.maxHp + Math.round(hpBonus);
     this.iframeBonus = iframes;
-    this.moveset = moveset;
   }
 
   /** Debug/testing hook. */
@@ -555,18 +533,12 @@ export class Player {
     this.dodgePhaseT = 0;
     this.attackPhase = 'none';
     this.attackPhaseT = 0;
+    this.comboStep = 0;
+    this.comboT = 0;
+    this.pressed = false;
+    this.cancelAttack();
     this.invulnerable = false;
     this.counterGlow = 0;
-    this.chargePhase = 'none';
-    this.chargeT = 0;
-    this.chargeFrac = 0;
-    this.chargedSwing = false;
-    this.chargedFrac = 0;
-    this.comboStage = 0;
-    this.comboChainUntil = 0;
-    this.swingDamageMult = 1;
-    this.swingRangeBonus = 0;
-    this.chargeRing.visible = false;
     this.group.rotation.set(0, 0, 0);
     this.pos.set(x, 0, z);
     this.syncMesh();

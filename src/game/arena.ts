@@ -87,7 +87,7 @@ export function buildArena(scene: THREE.Scene): {
   key.shadow.normalBias = 0.02;
   scene.add(key);
 
-  const rim = new THREE.DirectionalLight(0x9db4d6, 0.9);
+  const rim = new THREE.DirectionalLight(0x9db4d6, 0.55);
   rim.position.set(-10, 8, -9);
   scene.add(rim);
 

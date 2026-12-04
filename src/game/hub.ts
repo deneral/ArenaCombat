@@ -1,17 +1,15 @@
 /**
  * HUB — UI only. Shown at game start and after every fight.
  * Tabs: Choose Fight · Forge Gear · Equipment · Inventory.
+ * Every skill chip is tappable and opens a detail card.
  * Pure DOM; reads/writes the Profile, tells Game which enemy to fight.
- *
- * TAPPABLE SKILLS: every skill chip is a button — tapping it opens a details
- * panel (description + effect at every level). Materials display with their
- * rarity (common -> legendary) everywhere they appear.
  */
 import {
-  ELEMENTS, ELEMENT_ORDER, ENEMIES, GEAR, MOVESETS, PARTS, PART_ORDER, RARITIES, RARITY_ORDER,
-  SHARED_MATS, SKILLS, SKILL_ORDER, SLOTS, gearById, gearForSlot,
-  type AilmentType, type ElementType, type GearDef, type MovesetId, type PartId, type RarityId, type SlotId,
+  ELEMENTS, ELEMENT_ORDER, ENEMIES, GEAR, PARTS, PART_ORDER, RARITIES, SKILLS, SKILL_ORDER, SLOTS, WEAPON_CLASSES,
+  dropPool, gearById, gearForSlot,
+  type AilmentType, type ElementType, type GearDef, type PartId, type SkillId, type SlotId,
 } from './data';
+import { CONFIG, type AttackConfig } from './config';
 import type { Drop, Profile } from './profile';
 
 type Tab = 'fight' | 'forge' | 'equip' | 'inventory';
@@ -22,15 +20,18 @@ export interface HubResult {
   drops: Drop[];
 }
 
+const SOURCE_NAMES: Record<string, string> = { fangmaw: 'Fangmaw', rockhide: 'Rockhide', venomtail: 'Venomtail', shared: 'Shared' };
+
 export class Hub {
   root: HTMLDivElement;
   private style: HTMLStyleElement;
   private body: HTMLElement;
+  private modal: HTMLElement;
   private tab: Tab = 'fight';
   private forgeSlot: SlotId = 'weapon';
   private result: HubResult | null = null;
+  private skillOpen: SkillId | null = null;
   private visible = false;
-  private openSkill: SkillRef | null = null;
   private onClick: (e: MouseEvent) => void;
 
   constructor(mount: HTMLElement, private profile: Profile, private onFight: (enemyId: string) => void) {
@@ -52,15 +53,18 @@ export class Hub {
         </nav>
       </div>
       <div class="hub-body" data-body></div>
+      <div class="hub-modal" data-modal></div>
     `;
     mount.appendChild(this.root);
     this.body = this.root.querySelector('[data-body]') as HTMLElement;
+    this.modal = this.root.querySelector('[data-modal]') as HTMLElement;
 
     this.onClick = (e: MouseEvent) => {
       const t = (e.target as HTMLElement).closest('[data-act],[data-tab]') as HTMLElement | null;
       if (!t || !this.root.contains(t)) return;
       if (t.dataset.tab) {
         this.tab = t.dataset.tab as Tab;
+        this.skillOpen = null;
         this.render();
         return;
       }
@@ -69,8 +73,9 @@ export class Hub {
         case 'slot': this.forgeSlot = t.dataset.id as SlotId; this.render(); break;
         case 'forge': this.profile.forge(t.dataset.id!); this.render(); break;
         case 'equip': this.profile.equip(t.dataset.slot as SlotId, t.dataset.id === '' ? null : t.dataset.id!); this.render(); break;
-        case 'skill': this.toggleSkill(t.dataset.id!); break;
         case 'dismiss': this.result = null; this.render(); break;
+        case 'skill': this.skillOpen = t.dataset.id as SkillId; this.renderModal(); break;
+        case 'closeskill': this.skillOpen = null; this.renderModal(); break;
       }
     };
     this.root.addEventListener('click', this.onClick);
@@ -83,6 +88,7 @@ export class Hub {
   show(result: HubResult | null = null): void {
     this.result = result;
     this.tab = 'fight';
+    this.skillOpen = null;
     this.visible = true;
     this.root.style.display = 'flex';
     this.render();
@@ -91,39 +97,6 @@ export class Hub {
   hide(): void {
     this.visible = false;
     this.root.style.display = 'none';
-  }
-
-  // ------------------------------------------------------------ skills (tappable)
-
-  private toggleSkill(id: string): void {
-    if (!id) {
-      this.openSkill = null;
-    } else if (this.openSkill?.id === id) {
-      this.openSkill = null; // tap again to close
-    } else {
-      this.openSkill = { id: id as keyof typeof SKILLS, from: 'panel' };
-    }
-    this.render();
-  }
-
-  private skillPanelHtml(id: keyof typeof SKILLS): string {
-    const s = SKILLS[id];
-    const lv = this.profile.loadout().skillLevels[id] ?? 0;
-    const levels = [];
-    for (let i = 1; i <= s.max; i++) {
-      levels.push(`<div class="hub-sp-lv ${i <= lv ? 'on' : ''}"><b>Lv ${i}</b><span>${s.effect(i)}</span></div>`);
-    }
-    return `
-    <div class="hub-skillpanel">
-      <div class="hub-sp-head">
-        <b>${s.name}</b>
-        <span class="hub-dim">max Lv ${s.max} · your level <b class="hub-sp-cur">${lv}</b></span>
-        <button class="hub-sp-close" data-act="skill" data-id="">×</button>
-      </div>
-      <div class="hub-sp-desc">${s.desc}</div>
-      <div class="hub-sp-levels">${levels.join('')}</div>
-      <div class="hub-sp-note">Points add up across all equipped gear (armor + trinkets). Tap any skill chip to inspect it.</div>
-    </div>`;
   }
 
   // ------------------------------------------------------------ rendering
@@ -139,18 +112,54 @@ export class Hub {
       case 'equip': html += this.equipHtml(); break;
       case 'inventory': html += this.inventoryHtml(); break;
     }
-    if (this.openSkill) html += this.skillPanelHtml(this.openSkill.id);
     this.body.innerHTML = html;
+    this.renderModal();
+  }
+
+  /** Tapping any skill chip opens this card: what it does, per-level effect, your current level. */
+  private renderModal(): void {
+    const id = this.skillOpen;
+    if (!id) {
+      this.modal.classList.remove('on');
+      this.modal.innerHTML = '';
+      return;
+    }
+    const sk = SKILLS[id];
+    const L = this.profile.loadout();
+    const pts = L.skillPoints[id];
+    const lvl = L.skillLevels[id];
+    const sources = SLOTS.map((s) => {
+      const g = this.profile.equipped[s.id] ? gearById(this.profile.equipped[s.id]!) : undefined;
+      const p = g?.skills?.[id] ?? 0;
+      return p > 0 ? `<li>${g!.name} <b>+${p}</b></li>` : '';
+    }).join('');
+    const rows = Array.from({ length: sk.max }, (_, i) => i + 1)
+      .map((l) => `<div class="hub-lvl ${l === lvl ? 'cur' : l < lvl ? 'done' : ''}"><b>Lv ${l}</b><span>${sk.effect(l)}</span></div>`)
+      .join('');
+    this.modal.innerHTML = `
+      <div class="hub-modal-card">
+        <button class="hub-x" data-act="closeskill">×</button>
+        <div class="hub-modal-title">${sk.name}</div>
+        <div class="hub-desc big">${sk.desc}</div>
+        <div class="hub-lvls">${rows}</div>
+        <div class="hub-modal-foot">
+          <div>Your points: <b>${pts}</b> / ${sk.max} ${pts > sk.max ? '<span class="hub-dim">(extra points are wasted)</span>' : ''}</div>
+          <div>Current level: <b>${lvl > 0 ? 'Lv ' + lvl + ' — ' + sk.effect(lvl) : 'not active'}</b></div>
+          ${sources ? `<ul class="hub-src">${sources}</ul>` : '<div class="hub-dim">No equipped gear gives this skill.</div>'}
+        </div>
+      </div>`;
+    this.modal.classList.add('on');
+  }
+
+  private partPill(p: PartId, amount?: number): string {
+    const d = PARTS[p];
+    return `<span class="hub-pill rar-${d.rarity}" style="color:${d.color};border-color:${d.color}">${d.name}${amount ? ` ×${amount}` : ''}</span>`;
   }
 
   private spoilsHtml(r: HubResult): string {
     const list = r.drops.length
-      ? r.drops.map((d) => {
-          const part = PARTS[d.part];
-          const rar = RARITIES[part.rarity];
-          return `<span class="hub-pill rar" style="--rc:${rar.color};--mc:${part.color}"><i></i>${rar.name} · ${part.name} ×${d.amount}</span>`;
-        }).join('')
-      : '<span class="hub-dim">no drops</span>';
+      ? r.drops.map((d) => this.partPill(d.part, d.amount)).join('')
+      : '<span class="hub-dim">no parts dropped</span>';
     return r.victory
       ? `<div class="hub-banner win"><b>VICTORY</b> — ${r.enemyName} defeated. ${list}<button data-act="dismiss">×</button></div>`
       : `<div class="hub-banner lose"><b>DEFEATED</b> — ${r.enemyName} won this round. No spoils.<button data-act="dismiss">×</button></div>`;
@@ -166,22 +175,17 @@ export class Hub {
     return `<span class="hub-stat ${type}">${label} <b>${value}</b></span>`;
   }
 
-  private movesetChip(ms: MovesetId | undefined): string {
-    if (!ms) return '';
-    const m = MOVESETS[ms];
-    return `<span class="hub-stat moveset" style="color:${m.color};border-color:${m.color}">${m.short} <b>·</b></span>`;
+  /** Tappable skill chip. */
+  private skillChip(id: SkillId, pts: number): string {
+    return `<button class="hub-stat skill" data-act="skill" data-id="${id}" title="Tap for details">${SKILLS[id].name} <b>+${pts}</b> <i>ⓘ</i></button>`;
   }
 
-  /** A tappable skill chip. */
-  private skillChip(id: keyof typeof SKILLS, pts: number): string {
-    return `<button class="hub-stat skill" data-act="skill" data-id="${id}">${SKILLS[id].name} <b>+${pts}</b><i>?</i></button>`;
-  }
-
-  /** Weapon: moveset + raw damage + (element OR status). Armor / trinket: tappable skills. */
+  /** Weapon: class + raw damage + (element OR status). Armor / trinket: skills only. */
   private gearTagsHtml(g: GearDef): string {
     let h = '';
     if (g.slot === 'weapon') {
-      h += this.movesetChip(g.moveset);
+      const wc = WEAPON_CLASSES[g.wtype ?? 'sword'];
+      h += `<span class="hub-stat wclass" title="${wc.desc}">${wc.name}</span>`;
       h += `<span class="hub-stat damage">Damage <b>${g.damage ?? 0}</b></span>`;
       if (g.element) h += this.elementChip(g.element.type, g.element.value);
       if (g.status) h += this.statusChip(g.status.type, g.status.value);
@@ -196,47 +200,45 @@ export class Hub {
   }
 
   private costHtml(g: GearDef): string {
-    const keys = Object.keys(g.cost) as PartId[];
+    const keys = Object.keys(g.cost);
     if (!keys.length) return '<span class="hub-dim">Starter gear</span>';
     return keys
+      .sort((a, b) => RARITIES.findIndex((r) => r.id === PARTS[a].rarity) - RARITIES.findIndex((r) => r.id === PARTS[b].rarity))
       .map((p) => {
         const need = g.cost[p] ?? 0;
         const have = this.profile.partCount(p);
-        const rar = RARITIES[PARTS[p].rarity];
-        return `<span class="hub-cost ${have >= need ? 'ok' : 'no'}" style="--rc:${rar.color};--mc:${PARTS[p].color}">${PARTS[p].name} ${have}/${need}</span>`;
+        return `<span class="hub-cost ${have >= need ? 'ok' : 'no'}" style="--c:${PARTS[p].color}">${PARTS[p].name} ${have}/${need}</span>`;
       })
       .join('');
+  }
+
+  private dropTableHtml(enemyId: string): string {
+    return RARITIES.map((r) => {
+      const pool = dropPool(enemyId, r.id);
+      const names = pool.map((p) => `<span style="color:${PARTS[p.part].color}">${PARTS[p.part].name}${PARTS[p.part].source === 'shared' ? '*' : ''}</span>`).join(', ');
+      return `<div class="hub-drop"><b style="color:${r.color}">${r.name} ${r.weight}%</b><span>${names}</span></div>`;
+    }).join('');
   }
 
   private fightHtml(): string {
     const cards = ENEMIES.map((e) => {
       const th = e.thresholds;
-      const carves = e.mats.map((p) => {
-        const rar = RARITIES[PARTS[p].rarity];
-        return `<span class="hub-carve" style="--rc:${rar.color};--mc:${PARTS[p].color}"><i>${rar.name[0]}</i>${PARTS[p].name}</span>`;
-      }).join('');
-      const shared = SHARED_MATS.map((p) => {
-        const rar = RARITIES[PARTS[p].rarity];
-        return `<span class="hub-carve" style="--rc:${rar.color};--mc:${PARTS[p].color}"><i>${rar.name[0]}</i>${PARTS[p].name}</span>`;
-      }).join('');
+      const atk = e.attacks.map((a) => (CONFIG.attacks as Record<string, AttackConfig>)[a.id].name).join(' · ');
+      const elems = ELEMENT_ORDER.map((t) => {
+        const m = e.elemMult[t];
+        const tag = m > 1 ? 'weak' : m < 1 ? 'resist' : 'neutral';
+        return `<span class="hub-elem ${tag}" style="--c:${ELEMENTS[t].color}">${ELEMENTS[t].name} ${Math.round(m * 100)}%</span>`;
+      }).join(' ');
       return `
       <div class="hub-card">
-        <div class="hub-card-title">${e.name}</div>
+        <div class="hub-card-title">${e.name} <small>${e.title}</small></div>
         <div class="hub-desc">${e.desc}</div>
-        <div class="hub-desc hub-hint">${e.hint}</div>
         <div class="hub-kv"><span>HP</span><b>${e.maxHp}</b></div>
-        <div class="hub-kv"><span>Speed</span><b>${Math.round(e.speedMult * 100)}%</b></div>
-        <div class="hub-kv"><span>Damage</span><b>${Math.round(e.damageMult * 100)}%</b></div>
+        <div class="hub-kv"><span>Attacks</span><b class="hub-drops">${atk}</b></div>
         <div class="hub-kv"><span>Poison / Paralysis / Stagger</span><b>${th.poison} / ${th.paralysis} / ${th.stagger}</b></div>
-        <div class="hub-kv"><span>Elements</span><b class="hub-drops">${ELEMENT_ORDER.map((t) => {
-          const m = e.elemMult[t];
-          const tag = m > 1 ? 'weak' : m < 1 ? 'resist' : 'neutral';
-          return `<span class="hub-elem ${tag}" style="--c:${ELEMENTS[t].color}">${ELEMENTS[t].name} ${Math.round(m * 100)}%</span>`;
-        }).join(' ')}</b></div>
-        <div class="hub-kv"><span>Carves</span><b class="hub-drops">${carves}</b></div>
-        <div class="hub-kv"><span>Shared pool</span><b class="hub-drops">${shared}</b></div>
-        <div class="hub-kv"><span>Drop rolls</span><b>${e.dropRolls} × rarity roll${e.luck > 1 ? ` (+${Math.round((e.luck - 1) * 100)}% luck)` : ''}</b></div>
+        <div class="hub-kv"><span>Elements</span><b class="hub-drops">${elems}</b></div>
         <div class="hub-kv"><span>Victories</span><b>${this.profile.wins[e.id] ?? 0}</b></div>
+        <details class="hub-details"><summary>Drops · ${e.rolls} rarity rolls per kill</summary>${this.dropTableHtml(e.id)}<div class="hub-dim">* shared material, drops from any monster</div></details>
         <button class="hub-btn" data-act="fight" data-id="${e.id}">FIGHT</button>
       </div>`;
     }).join('');
@@ -253,11 +255,13 @@ export class Hub {
         : can
           ? `<button class="hub-btn small" data-act="forge" data-id="${g.id}">Forge</button>`
           : '<button class="hub-btn small" disabled>Missing parts</button>';
+      const wdesc = g.slot === 'weapon' ? `<div class="hub-desc">${WEAPON_CLASSES[g.wtype ?? 'sword'].desc}</div>` : '';
       return `
       <div class="hub-row">
         <div class="hub-row-main">
-          <div class="hub-row-title">${g.name}${g.moveset ? ` <span class="hub-ms-tag" style="color:${MOVESETS[g.moveset].color}">${MOVESETS[g.moveset].short}</span>` : ''}</div>
-          <div class="hub-desc">${g.desc}${g.moveset ? ` <span class="hub-ms-desc">${MOVESETS[g.moveset].desc}</span>` : ''}</div>
+          <div class="hub-row-title">${g.name}</div>
+          <div class="hub-desc">${g.desc}</div>
+          ${wdesc}
           <div class="hub-stats">${this.gearTagsHtml(g)}</div>
           <div class="hub-costs">${this.costHtml(g)}</div>
         </div>
@@ -272,7 +276,7 @@ export class Hub {
       const cur = this.profile.equipped[s.id];
       const curGear = cur ? gearById(cur) : undefined;
       const opts = this.profile.ownedFor(s.id)
-        .map((g) => `<button class="hub-chip ${g.id === cur ? 'on' : ''}" data-act="equip" data-slot="${s.id}" data-id="${g.id}">${g.name}${g.moveset ? ` <i class="hub-ms-mini" style="color:${MOVESETS[g.moveset].color}">${MOVESETS[g.moveset].short}</i>` : ''}</button>`)
+        .map((g) => `<button class="hub-chip ${g.id === cur ? 'on' : ''}" data-act="equip" data-slot="${s.id}" data-id="${g.id}">${g.name}</button>`)
         .join('');
       const empty = s.id === 'weapon' ? '' : `<button class="hub-chip ${!cur ? 'on' : ''}" data-act="equip" data-slot="${s.id}" data-id="">Empty</button>`;
       return `
@@ -286,8 +290,9 @@ export class Hub {
       </div>`;
     }).join('');
     const total = this.profile.loadout();
+    const wc = WEAPON_CLASSES[total.wtype];
     const weaponTags = [
-      this.movesetChip(total.moveset),
+      `<span class="hub-stat wclass" title="${wc.desc}">${wc.name}</span>`,
       `<span class="hub-stat damage">Damage <b>${total.damage}</b></span>`,
       total.element ? this.elementChip(total.element.type, total.element.value) : '',
       total.status ? this.statusChip(total.status.type, total.status.value) : '',
@@ -297,39 +302,38 @@ export class Hub {
       if (pts <= 0) return '';
       const lvl = total.skillLevels[id];
       const over = pts > SKILLS[id].max ? ` <span class="hub-dim">(${pts} pts, max ${SKILLS[id].max})</span>` : '';
-      return `<button class="hub-skill" data-act="skill" data-id="${id}"><b>${SKILLS[id].name} Lv ${lvl}</b> — ${SKILLS[id].effect(lvl)}<i>?</i>${over}</button>`;
+      return `<button class="hub-skill" data-act="skill" data-id="${id}"><b>${SKILLS[id].name} Lv ${lvl}</b> — ${SKILLS[id].effect(lvl)}${over} <i>ⓘ</i></button>`;
     }).join('');
     return `<h2>Equipment</h2>
       <div class="hub-total"><span class="hub-dim">WEAPON</span> ${weaponTags}</div>
-      <div class="hub-skills"><span class="hub-dim">ACTIVE SKILLS — tap to inspect</span>${skills || '<div class="hub-dim">none — equip armor or trinkets</div>'}</div>
+      <div class="hub-skills"><span class="hub-dim">ACTIVE SKILLS · tap for details</span>${skills || '<div class="hub-dim">none — equip armor or trinkets</div>'}</div>
       <div class="hub-list">${rows}</div>`;
   }
 
   private inventoryHtml(): string {
-    // materials grouped by rarity, rarest first
-    const sections = [...RARITY_ORDER].reverse().map((rar: RarityId) => {
-      const mats = PART_ORDER.filter((p) => PARTS[p].rarity === rar);
-      if (!mats.length) return '';
-      const cells = mats.map((p) => {
+    const sections = [...RARITIES].reverse().map((r) => {
+      const items = PART_ORDER.filter((p) => PARTS[p].rarity === r.id).map((p) => {
         const n = this.profile.partCount(p);
+        const d = PARTS[p];
         return `
-        <div class="hub-part ${n > 0 ? '' : 'empty'}" style="--c:${RARITIES[rar].color};--mc:${PARTS[p].color}">
-          <div class="hub-part-rar" style="color:${RARITIES[rar].color}">${RARITIES[rar].name.toUpperCase()}</div>
+        <div class="hub-part ${n ? '' : 'zero'}" style="--c:${d.color}">
           <div class="hub-part-n">${n}</div>
-          <div class="hub-part-name">${PARTS[p].name}</div>
-          <div class="hub-desc">${PARTS[p].desc}</div>
+          <div class="hub-part-name">${d.name}</div>
+          <div class="hub-part-src">${SOURCE_NAMES[d.source]}</div>
+          <div class="hub-desc">${d.desc}</div>
         </div>`;
       }).join('');
-      return `<h2>${RARITIES[rar].name} materials</h2><div class="hub-parts">${cells}</div>`;
+      return `<h2 style="color:${r.color}">${r.name}</h2><div class="hub-parts">${items}</div>`;
     }).join('');
     const owned = GEAR.filter((g) => this.profile.owned.has(g.id))
-      .map((g) => `<span class="hub-pill">${g.name}${this.profile.equipped[g.slot] === g.id ? ' ✓' : ''}</span>`)
-      .join('');
+      .map((g) => `<span class="hub-pill">${g.name}${this.profile.equipped[g.slot] === g.id ? ' ✓' : ''}</span>`).join('');
     return `${sections}<h2>Owned gear</h2><div class="hub-owned">${owned}</div>`;
   }
 
   private partsStrip(): string {
-    return `<div class="hub-strip">${PART_ORDER.map((p) => `<span style="color:${PARTS[p].color}">${PARTS[p].name} <b style="color:${RARITIES[PARTS[p].rarity].color}">(${RARITIES[PARTS[p].rarity].name[0]})</b> <b>${this.profile.partCount(p)}</b></span>`).join('')}</div>`;
+    const have = PART_ORDER.filter((p) => this.profile.partCount(p) > 0);
+    if (!have.length) return '<div class="hub-strip"><span class="hub-dim">No materials yet — defeat monsters to collect them.</span></div>';
+    return `<div class="hub-strip">${have.map((p) => `<span style="color:${PARTS[p].color}">${PARTS[p].name} <b>${this.profile.partCount(p)}</b></span>`).join('')}</div>`;
   }
 
   dispose(): void {
@@ -337,11 +341,6 @@ export class Hub {
     this.style.remove();
     this.root.remove();
   }
-}
-
-interface SkillRef {
-  id: keyof typeof SKILLS;
-  from: string;
 }
 
 const CSS = `
@@ -353,18 +352,20 @@ const CSS = `
 .hub-nav button{background:transparent;border:1px solid rgba(255,255,255,.15);color:#aeb3bd;padding:8px 16px;border-radius:4px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-weight:700;cursor:pointer}
 .hub-nav button:hover{color:#fff;border-color:rgba(255,255,255,.4)}
 .hub-nav button.on{background:#ff5a48;border-color:#ff5a48;color:#fff}
-.hub-body{flex:1;overflow:auto;padding:22px 28px 180px;max-width:1100px;width:100%;margin:0 auto}
+.hub-body{flex:1;overflow:auto;padding:22px 28px 40px;max-width:1100px;width:100%;margin:0 auto}
 .hub-body h2{font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:#8d93a0;margin:4px 0 14px}
-.hub-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.hub-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px}
 .hub-card{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:18px;display:flex;flex-direction:column;gap:7px}
 .hub-card-title{font-size:18px;font-weight:800;letter-spacing:.08em}
+.hub-card-title small{font-size:11px;font-weight:600;letter-spacing:.2em;color:#8d93a0;margin-left:6px;text-transform:uppercase}
 .hub-desc{font-size:12px;color:#9aa0ae;line-height:1.4}
-.hub-hint{color:#7fa8c9;font-style:italic;margin-top:-3px}
+.hub-desc.big{font-size:13px;margin:6px 0 12px;color:#c3c7cf}
 .hub-kv{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:#9aa0ae}
 .hub-kv b{color:#e8e8ee;font-weight:600;text-align:right}
 .hub-drops{font-size:11px}
-.hub-carve{display:inline-flex;align-items:center;gap:4px;font-size:10px;padding:1px 7px 1px 3px;border:1px solid var(--rc);border-radius:8px;color:var(--mc);margin:1px 2px 1px 0;white-space:nowrap}
-.hub-carve i{font-style:normal;font-weight:900;font-size:9px;color:var(--rc)}
+.hub-details{font-size:12px;color:#9aa0ae;border-top:1px solid rgba(255,255,255,.08);padding-top:6px}
+.hub-details summary{cursor:pointer;font-weight:700;letter-spacing:.06em}
+.hub-drop{display:flex;flex-direction:column;gap:1px;margin:6px 0;font-size:11px}
 .hub-btn{margin-top:auto;background:#ff5a48;border:0;color:#fff;padding:10px 18px;border-radius:4px;font-weight:800;letter-spacing:.2em;font-size:12px;cursor:pointer}
 .hub-btn:hover:not(:disabled){background:#ff7a68}
 .hub-btn:disabled{background:rgba(255,255,255,.08);color:#6d7280;cursor:default}
@@ -380,58 +381,51 @@ const CSS = `
 .hub-row-title{font-size:14px;font-weight:800;letter-spacing:.05em;margin-bottom:3px}
 .hub-slot{width:92px;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#8d93a0;font-weight:700}
 .hub-stats,.hub-costs{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
-.hub-stat{font-size:11px;padding:2px 8px;border-radius:10px;background:rgba(255,255,255,.07);color:#aeb3bd;display:inline-flex;align-items:center;gap:4px}
+.hub-stat{font-size:11px;padding:2px 8px;border-radius:10px;background:rgba(255,255,255,.07);color:#aeb3bd;border:0;font-family:inherit}
 .hub-stat b{color:#fff;margin-left:3px}
 .hub-stat.elem{border:1px solid;background:transparent}
-button.hub-stat{border:0;cursor:pointer;font-family:inherit}
-button.hub-stat:hover{background:rgba(127,208,255,.22)}
-.hub-stat.skill{color:#7fd0ff;background:rgba(127,208,255,.1)}
-.hub-stat.skill i{font-style:normal;font-weight:900;color:rgba(127,208,255,.65);font-size:10px;margin-left:2px}
-.hub-stat.moveset{border:1px solid;background:transparent;font-weight:800;letter-spacing:.08em}
-.hub-ms-tag{font-size:9px;font-weight:900;letter-spacing:.14em;margin-left:6px;vertical-align:middle}
-.hub-ms-desc{color:#8d93a0;font-style:italic}
-.hub-ms-mini{font-style:normal;font-size:9px;font-weight:900;letter-spacing:.1em;margin-left:4px}
-.hub-skills{display:flex;flex-direction:column;gap:4px;margin:0 0 14px;font-size:12px}
-button.hub-skill{display:block;text-align:left;background:rgba(127,208,255,.06);border:1px solid rgba(127,208,255,.18);color:#c3c7cf;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:12px;font-family:inherit}
-button.hub-skill:hover{border-color:rgba(127,208,255,.5)}
+.hub-stat.wclass{background:rgba(255,255,255,.14);color:#fff;font-weight:700}
+.hub-stat.skill{color:#7fd0ff;background:rgba(127,208,255,.1);cursor:pointer}
+.hub-stat.skill:hover{background:rgba(127,208,255,.25)}
+.hub-stat i,.hub-skill i{font-style:normal;opacity:.7;margin-left:2px}
+.hub-skills{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin:0 0 14px;font-size:12px}
+.hub-skill{background:none;border:0;color:#c3c7cf;font-family:inherit;font-size:12px;padding:3px 0;cursor:pointer;text-align:left}
+.hub-skill:hover{color:#fff}
 .hub-skill b{color:#7fd0ff}
-.hub-skill i{font-style:normal;font-weight:900;color:rgba(127,208,255,.6);font-size:10px;margin-left:6px}
 .hub-elem{font-size:10px;padding:1px 6px;border-radius:8px;border:1px solid var(--c);color:var(--c)}
 .hub-elem.weak{background:rgba(255,255,255,.12);font-weight:800}
 .hub-elem.resist{opacity:.5}
 .hub-stat.poison{color:#6be04a}.hub-stat.paralysis{color:#ffe14a}.hub-stat.stagger{color:#ffa44a}.hub-stat.damage{color:#ff7a68}
-.hub-cost{font-size:11px;padding:2px 8px;border-radius:10px;border:1px solid var(--rc);color:var(--mc)}
+.hub-cost{font-size:11px;padding:2px 8px;border-radius:10px;border:1px solid var(--c);color:var(--c)}
 .hub-cost.no{opacity:.45}
 .hub-dim{color:#6d7280;font-size:12px}
 .hub-total{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
 .hub-strip{display:flex;flex-wrap:wrap;gap:14px;margin-top:18px;padding-top:14px;border-top:1px solid rgba(255,255,255,.08);font-size:11px}
 .hub-strip b{color:#fff}
-.hub-parts{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:26px}
-.hub-part{border:1px solid var(--c);border-radius:8px;padding:12px;background:rgba(255,255,255,.03)}
-.hub-part.empty{opacity:.38}
-.hub-part-rar{font-size:9px;font-weight:900;letter-spacing:.22em;margin-bottom:6px}
-.hub-part-n{font-size:28px;font-weight:900;color:var(--mc)}
-.hub-part-name{font-size:13px;font-weight:700;margin-bottom:3px}
+.hub-parts{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-bottom:22px}
+.hub-part{border:1px solid var(--c);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,.03)}
+.hub-part.zero{opacity:.38}
+.hub-part-n{font-size:26px;font-weight:900;color:var(--c)}
+.hub-part-name{font-size:13px;font-weight:700}
+.hub-part-src{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:#8d93a0;margin-bottom:3px}
 .hub-owned{display:flex;flex-wrap:wrap;gap:6px}
-.hub-pill{font-size:11px;padding:3px 10px;border-radius:12px;background:rgba(255,255,255,.08);margin-left:6px;font-weight:700}
-.hub-pill.rar{border:1px solid var(--rc);color:var(--mc);display:inline-flex;align-items:center;gap:6px}
-.hub-pill.rar i{width:8px;height:8px;border-radius:50%;background:var(--rc);box-shadow:0 0 6px var(--rc)}
+.hub-pill{font-size:11px;padding:3px 10px;border-radius:12px;background:rgba(255,255,255,.08);border:1px solid transparent;margin-left:6px;font-weight:700}
 .hub-banner{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:12px 16px;border-radius:8px;margin-bottom:18px;font-size:13px}
 .hub-banner.win{background:rgba(107,224,74,.1);border:1px solid rgba(107,224,74,.4)}
 .hub-banner.lose{background:rgba(255,90,72,.1);border:1px solid rgba(255,90,72,.4)}
 .hub-banner b{letter-spacing:.2em;margin-right:6px}
 .hub-banner button{margin-left:auto;background:none;border:0;color:#aeb3bd;font-size:20px;cursor:pointer}
-.hub-skillpanel{position:sticky;bottom:14px;z-index:5;margin-top:18px;background:rgba(12,16,26,.97);border:1px solid rgba(127,208,255,.4);border-radius:10px;padding:16px 18px;box-shadow:0 12px 40px rgba(0,0,0,.6)}
-.hub-sp-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
-.hub-sp-head b{font-size:17px;font-weight:800;color:#7fd0ff}
-.hub-sp-head .hub-dim{font-size:11px}
-.hub-sp-cur{color:#7fd0ff}
-.hub-sp-close{margin-left:auto;background:none;border:0;color:#aeb3bd;font-size:22px;cursor:pointer;line-height:1}
-.hub-sp-desc{font-size:13px;color:#c3c7cf;margin:8px 0 10px}
-.hub-sp-levels{display:flex;flex-direction:column;gap:3px}
-.hub-sp-lv{display:flex;gap:10px;font-size:12px;color:#9aa0ae;background:rgba(255,255,255,.03);border-radius:5px;padding:4px 10px}
-.hub-sp-lv b{color:#e8e8ee;width:36px;flex:0 0 auto}
-.hub-sp-lv.on{background:rgba(127,208,255,.12);border-left:2px solid #7fd0ff}
-.hub-sp-lv.on b{color:#7fd0ff}
-.hub-sp-note{font-size:11px;color:#6d7280;margin-top:10px}
+.hub-modal{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(4,6,10,.7);z-index:5;padding:20px}
+.hub-modal.on{display:flex}
+.hub-modal-card{position:relative;width:min(440px,100%);background:#141822;border:1px solid rgba(127,208,255,.4);border-radius:10px;padding:22px}
+.hub-modal-title{font-size:20px;font-weight:900;letter-spacing:.1em;color:#7fd0ff}
+.hub-x{position:absolute;top:8px;right:12px;background:none;border:0;color:#aeb3bd;font-size:24px;cursor:pointer}
+.hub-lvls{display:flex;flex-direction:column;gap:4px;margin-bottom:14px}
+.hub-lvl{display:flex;gap:12px;font-size:12px;padding:5px 10px;border-radius:6px;background:rgba(255,255,255,.04);color:#8d93a0}
+.hub-lvl b{width:44px;color:#c3c7cf}
+.hub-lvl.done{color:#c3c7cf}
+.hub-lvl.cur{background:rgba(127,208,255,.18);color:#fff;outline:1px solid rgba(127,208,255,.6)}
+.hub-modal-foot{font-size:12px;color:#9aa0ae;display:flex;flex-direction:column;gap:5px}
+.hub-modal-foot b{color:#fff}
+.hub-src{margin:2px 0 0;padding-left:18px}
 `;

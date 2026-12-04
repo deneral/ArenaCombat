@@ -49,8 +49,12 @@ export class CameraController {
     this.fovKick = 0;
   }
 
+  /** Extra framing for big monsters (golem): pull back and look higher. */
+  enemySize = 0.62;
+
   private desired(player: THREE.Vector3, enemy: THREE.Vector3): { pos: THREE.Vector3; look: THREE.Vector3 } {
     const C = CONFIG.camera;
+    const big = Math.max(0, this.enemySize - 0.62);
     const toEnemy = new THREE.Vector3(enemy.x - player.x, 0, enemy.z - player.z);
     const sep = toEnemy.length();
     if (sep < 0.001) toEnemy.set(0, 0, 1);
@@ -61,13 +65,13 @@ export class CameraController {
 
     // auto distance: keep both in frame when separation grows
     let dist = C.distance + sep * C.separationGain;
-    dist = THREE.MathUtils.clamp(dist, C.minDistance, C.maxDistance);
+    dist = THREE.MathUtils.clamp(dist, C.minDistance, C.maxDistance) + big * 2.4;
     // when very close to the enemy, pull back a touch so the enemy is not in your face
     if (sep < 2.2) dist += (2.2 - sep) * 0.9;
 
     const desiredPos = new THREE.Vector3(
       player.x - toEnemy.x * dist + right.x * C.rightOffset,
-      player.y + C.height,
+      player.y + C.height + big * 1.3,
       player.z - toEnemy.z * dist + right.z * C.rightOffset
     );
 
@@ -83,7 +87,7 @@ export class CameraController {
     // look target: between player and enemy, biased to enemy, raised
     const look = new THREE.Vector3(
       player.x + (enemy.x - player.x) * C.lookTargetEnemyBias,
-      C.lookHeight,
+      C.lookHeight + big * 1.5,
       player.z + (enemy.z - player.z) * C.lookTargetEnemyBias
     );
     return { pos: desiredPos, look };

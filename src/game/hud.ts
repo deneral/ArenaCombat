@@ -15,6 +15,12 @@ export class Hud {
   private phpText: HTMLElement;
   private enemyName: HTMLElement;
   private statusRow: HTMLElement;
+  private warnEl: HTMLElement;
+  private chargeEl: HTMLElement;
+  private chargeFill: HTMLElement;
+  private hitLabel: HTMLElement;
+  private hitLabelTimer = 0;
+  private warnCache = '';
   private perfectPopup: HTMLElement;
   private counterChip: HTMLElement;
   private counterFill: HTMLElement;
@@ -23,15 +29,10 @@ export class Hud {
   private overlay: HTMLElement;
   private overlayTitle: HTMLElement;
   private overlaySub: HTMLElement;
-  private weaponChip: HTMLElement;
-  private comboPips: HTMLElement;
-  private chargeWrap: HTMLElement;
-  private chargeFill: HTMLElement;
 
   private perfectTimer = 0;
   private vignetteT = 0;
   private statusCache = '';
-  private combatCache = '';
 
   constructor(mount: HTMLElement) {
     this.style = document.createElement('style');
@@ -46,26 +47,21 @@ export class Hud {
         <div class="acp-bar acp-ehp"><i></i></div>
         <div class="acp-esub"><span data-ehp></span></div>
         <div class="acp-status" data-status></div>
+        <div class="acp-warn" data-warn></div>
       </div>
+      <div class="acp-hitlabel" data-hitlabel></div>
       <div class="acp-perfect" data-perfect>PERFECT DODGE</div>
       <div class="acp-counter" data-counter>
         <svg viewBox="0 0 36 36" class="acp-counter-svg"><circle class="acp-cbg" cx="18" cy="18" r="15.5"/><circle class="acp-cfg" cx="18" cy="18" r="15.5"/></svg>
         <span>COUNTER</span>
       </div>
       <div class="acp-player">
-        <div class="acp-weapon" data-weapon></div>
+        <div class="acp-charge" data-charge><i></i></div>
         <div class="acp-bar acp-php"><i></i></div>
         <div class="acp-psub" data-php></div>
       </div>
-      <div class="acp-combat">
-        <div class="acp-combo" data-combo></div>
-        <div class="acp-chargewrap" data-chargewrap>
-          <div class="acp-chargehead"><span>CHARGE</span><b data-chargelabel></b></div>
-          <div class="acp-chargebar"><i data-chargefill></i></div>
-        </div>
-      </div>
       <div class="acp-bottom">
-        <span><b>LMB / TAP</b> Attack</span><span><b>HOLD</b> Charge (great sword)</span><span><b>W A S D / SWIPE</b> Dodge</span><span><b>R</b> Restart</span><span><b>ESC</b> Hub</span>
+        <span><b>LMB / TAP</b> Attack <em>(hold: charge great sword)</em></span><span><b>W A S D / SWIPE</b> Dodge</span><span><b>R</b> Restart</span><span><b>ESC</b> Hub</span><span><b>&#96;</b> Debug</span>
       </div>
       <div class="acp-vignette" data-vignette></div>
       <div class="acp-flash" data-flash></div>
@@ -82,6 +78,10 @@ export class Hud {
     this.ehpText = this.q('[data-ehp]');
     this.enemyName = this.q('[data-ename]');
     this.statusRow = this.q('[data-status]');
+    this.warnEl = this.q('[data-warn]');
+    this.chargeEl = this.q('[data-charge]');
+    this.chargeFill = this.q('[data-charge] i');
+    this.hitLabel = this.q('[data-hitlabel]');
     this.perfectPopup = this.q('[data-perfect]');
     this.counterChip = this.q('[data-counter]');
     this.counterFill = this.q('.acp-cfg');
@@ -90,19 +90,38 @@ export class Hud {
     this.overlay = this.q('[data-overlay]');
     this.overlayTitle = this.q('[data-ov-title]');
     this.overlaySub = this.q('[data-ov-sub]');
-    this.weaponChip = this.q('[data-weapon]');
-    this.comboPips = this.q('[data-combo]');
-    this.chargeWrap = this.q('[data-chargewrap]');
-    this.chargeFill = this.q('[data-chargefill]');
-    this.chargeLabel = this.q('[data-chargelabel]');
   }
-
-  private chargeLabel: HTMLElement;
 
   private q(sel: string): HTMLElement {
     const el = this.root.querySelector(sel);
     if (!el) throw new Error(`HUD element missing: ${sel}`);
     return el as HTMLElement;
+  }
+
+  /** Name of the attack being wound up (shown under the enemy bar), or null. */
+  setWarning(name: string | null): void {
+    const txt = name ? `\u26A0 ${name.toUpperCase()}` : '';
+    if (txt === this.warnCache) return;
+    this.warnCache = txt;
+    this.warnEl.textContent = txt;
+    this.warnEl.classList.toggle('acp-on', !!name);
+  }
+
+  /** Great sword charge bar: p 0..1, or -1 to hide. level: -1 none, 0 charged, 1 max. */
+  setCharge(p: number, level: number): void {
+    if (p < 0) {
+      this.chargeEl.classList.remove('acp-on');
+      return;
+    }
+    this.chargeEl.classList.add('acp-on');
+    this.chargeFill.style.transform = `scaleX(${p})`;
+    this.chargeFill.style.background = level >= 1 ? '#ff3a18' : level === 0 ? '#ff9a20' : '#ffe08a';
+  }
+
+  showHitLabel(text: string): void {
+    this.hitLabel.textContent = text;
+    this.hitLabel.classList.add('acp-on');
+    this.hitLabelTimer = 0.7;
   }
 
   setVisible(v: boolean): void {
@@ -112,41 +131,6 @@ export class Hud {
   setEnemy(name: string): void {
     this.enemyName.textContent = name.toUpperCase();
     this.statusCache = '';
-  }
-
-  /** Weapon name + moveset chip (shown under the player HP bar). */
-  setWeapon(name: string, moveset: 'sword' | 'daggers' | 'greatsword'): void {
-    const meta = {
-      sword: { tag: 'SWORD', hint: 'balanced' },
-      daggers: { tag: 'DAGGERS', hint: 'fast · 3-hit combo' },
-      greatsword: { tag: 'GREAT SWORD', hint: 'heavy · hold to charge' },
-    }[moveset];
-    this.weaponChip.innerHTML =
-      `<b>${name.toUpperCase()}</b><span class="acp-wtag acp-w-${moveset}">${meta.tag}</span><span class="acp-whint">${meta.hint}</span>`;
-  }
-
-  /** Per-frame combat state: combo pips (daggers) + charge bar (greatsword). */
-  setCombatState(s: { moveset: 'sword' | 'daggers' | 'greatsword'; comboStage: number; comboChainOpen: boolean; chargeFrac: number }): void {
-    let html = '';
-    if (s.moveset === 'daggers') {
-      for (let i = 0; i < 3; i++) {
-        const on = i <= s.comboStage;
-        const next = i === s.comboStage;
-        html += `<i class="acp-pip ${on ? 'on' : ''} ${next ? 'next' : ''} ${i === 2 ? 'fin' : ''}"></i>`;
-      }
-      html += `<span class="acp-combo-label">COMBO</span>`;
-    }
-    if (html !== this.comboPips.innerHTML) this.comboPips.innerHTML = html;
-    this.comboPips.classList.toggle('acp-on', s.moveset === 'daggers');
-    this.comboPips.classList.toggle('chain', s.comboChainOpen);
-
-    const charging = s.chargeFrac >= 0;
-    this.chargeWrap.classList.toggle('acp-on', charging);
-    if (charging) {
-      this.chargeFill.style.transform = `scaleX(${s.chargeFrac})`;
-      this.chargeWrap.classList.toggle('full', s.chargeFrac >= 1);
-      this.chargeLabel.textContent = s.chargeFrac >= 1 ? 'MAX' : `${Math.round(s.chargeFrac * 100)}%`;
-    }
   }
 
   setBars(playerHp: number, playerMax: number, enemyHp: number, enemyMax: number): void {
@@ -201,6 +185,10 @@ export class Hud {
 
   /** rdt = real dt — HUD animations run in real time (readable during slow-mo). */
   update(rdt: number): void {
+    if (this.hitLabelTimer > 0) {
+      this.hitLabelTimer -= rdt;
+      if (this.hitLabelTimer <= 0) this.hitLabel.classList.remove('acp-on');
+    }
     if (this.perfectTimer > 0) {
       this.perfectTimer -= rdt * 1.6;
       if (this.perfectTimer <= 0) {
@@ -237,31 +225,15 @@ const CSS = `
 .acp-para{color:#ffe14a;border-color:rgba(255,225,74,.6)}
 .acp-player{position:absolute;bottom:40px;left:50%;transform:translateX(-50%);width:min(380px,56vw);text-align:center}
 .acp-psub{font-size:11px;color:#b7bcc7;margin-top:4px;font-variant-numeric:tabular-nums;letter-spacing:.08em}
-.acp-weapon{display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:6px;font-size:11px;letter-spacing:.14em;min-height:18px}
-.acp-weapon b{color:#e8e8ee;font-weight:800}
-.acp-wtag{font-size:9px;font-weight:900;letter-spacing:.16em;padding:2px 7px;border-radius:9px;border:1px solid}
-.acp-w-sword{color:#e8e8ee;border-color:rgba(232,232,238,.5)}
-.acp-w-daggers{color:#7ff3e8;border-color:rgba(127,243,232,.6)}
-.acp-w-greatsword{color:#ffb43c;border-color:rgba(255,180,60,.6)}
-.acp-whint{color:#828792;font-size:10px;letter-spacing:.1em}
-.acp-combat{position:absolute;bottom:96px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px}
-.acp-combo{display:flex;align-items:center;gap:5px;opacity:0;transition:opacity .12s}
-.acp-combo.acp-on{opacity:1}
-.acp-pip{width:9px;height:9px;transform:rotate(45deg);background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);border-radius:2px}
-.acp-pip.on{background:#7ff3e8;border-color:#7ff3e8;box-shadow:0 0 6px rgba(127,243,232,.8)}
-.acp-pip.fin{width:12px;height:12px}
-.acp-pip.next{animation:acpPipPulse 1s infinite}
-.acp-combo.chain .acp-pip.next{animation:acpPipPulse .4s infinite}
-@keyframes acpPipPulse{0%,100%{transform:rotate(45deg) scale(1)}50%{transform:rotate(45deg) scale(1.35)}}
-.acp-combo-label{font-size:9px;font-weight:900;letter-spacing:.22em;color:#828792;margin-left:4px}
-.acp-chargewrap{display:flex;flex-direction:column;gap:3px;width:min(220px,50vw);opacity:0;transition:opacity .1s}
-.acp-chargewrap.acp-on{opacity:1}
-.acp-chargehead{display:flex;justify-content:space-between;font-size:9px;font-weight:900;letter-spacing:.22em;color:#ffb43c}
-.acp-chargehead b{font-variant-numeric:tabular-nums}
-.acp-chargebar{height:7px;background:rgba(10,12,18,.75);border:1px solid rgba(255,180,60,.5);border-radius:3px;overflow:hidden}
-.acp-chargebar i{display:block;height:100%;transform-origin:left center;transform:scaleX(0);background:linear-gradient(90deg,#a8742a,#ffb43c);transition:transform .05s linear}
-.acp-chargewrap.full .acp-chargebar i{background:linear-gradient(90deg,#ffb43c,#ffe14a);box-shadow:0 0 10px rgba(255,180,60,.9)}
-.acp-chargewrap.full .acp-chargehead b{color:#ffe14a}
+.acp-warn{margin-top:4px;min-height:20px;font-size:14px;font-weight:900;letter-spacing:.28em;color:#ff5a48;text-shadow:0 0 12px rgba(255,40,20,.8),0 2px 4px rgba(0,0,0,.8);opacity:0}
+.acp-warn.acp-on{opacity:1;animation:acpwarn .28s infinite alternate}
+@keyframes acpwarn{from{transform:scale(1);color:#ffb020}to{transform:scale(1.07);color:#ff3a18}}
+.acp-hitlabel{position:absolute;top:56%;left:50%;transform:translate(-50%,-50%) scale(.8);font-size:22px;font-weight:900;letter-spacing:.3em;color:#ffb020;text-shadow:0 0 16px rgba(255,150,30,.9),0 2px 4px rgba(0,0,0,.7);opacity:0;transition:opacity .08s,transform .08s}
+.acp-hitlabel.acp-on{opacity:1;transform:translate(-50%,-50%) scale(1.05)}
+.acp-charge{height:6px;margin-bottom:8px;background:rgba(10,12,18,.72);border:1px solid rgba(255,255,255,.18);border-radius:3px;overflow:hidden;position:relative;opacity:0;transition:opacity .1s}
+.acp-charge.acp-on{opacity:1}
+.acp-charge i{position:absolute;inset:0;transform-origin:left center;transform:scaleX(0)}
+.acp-bottom em{font-style:normal;color:#6d7280}
 .acp-perfect{position:absolute;top:34%;left:50%;transform:translate(-50%,-50%) scale(.7);font-size:26px;font-weight:900;letter-spacing:.3em;color:#7ff3e8;text-shadow:0 0 18px rgba(54,224,216,.9),0 2px 4px rgba(0,0,0,.6);opacity:0;transition:opacity .09s,transform .09s}
 .acp-perfect.acp-on{opacity:1;transform:translate(-50%,-50%) scale(1.06)}
 .acp-flash{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(140,240,230,.16),transparent 62%);opacity:0;transition:opacity .1s}
@@ -273,7 +245,8 @@ const CSS = `
 .acp-counter-svg{width:26px;height:26px;transform:rotate(-90deg)}
 .acp-counter-svg .acp-cbg{fill:none;stroke:rgba(54,224,216,.25);stroke-width:3}
 .acp-counter-svg .acp-cfg{fill:none;stroke:#36e0d8;stroke-width:3;stroke-dasharray:97.4;stroke-dashoffset:0;stroke-linecap:round}
-.acp-bottom{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;gap:22px;font-size:11px;color:#828792;letter-spacing:.12em;white-space:nowrap}
+.acp-bottom{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:4px 22px;max-width:94vw;font-size:11px;color:#828792;letter-spacing:.12em}
+@media (pointer:coarse){.acp-bottom{display:none}.acp-player{bottom:22px}}
 .acp-bottom b{color:#c3c7cf;font-weight:700}
 .acp-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(6,8,12,.55);opacity:0;pointer-events:none;transition:opacity .4s}
 .acp-overlay.acp-on{opacity:1}
