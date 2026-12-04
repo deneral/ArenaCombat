@@ -1,5 +1,5 @@
 /**
- * Pure combat-logic unit tests (run with `bun test`).
+ * Pure combat-logic unit tests (run with `npm test` / vitest).
  * Covers hitbox math, perfect-dodge resolution, dodge direction mapping,
  * and the dodge velocity profile.
  */

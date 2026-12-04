@@ -60,8 +60,10 @@ export class CameraController {
     if (sep < 0.001) toEnemy.set(0, 0, 1);
     else toEnemy.normalize();
 
-    // right vector (cross of up x forward gives LEFT, so flip)
-    const right = new THREE.Vector3(toEnemy.z, 0, -toEnemy.x);
+    // right vector on the XZ plane: right = forward x up (three.js is right-handed, Y up).
+    // Looking along `toEnemy`, the viewer's right hand points at (-fz, 0, fx), so the
+    // rightOffset shifts the camera over the player's RIGHT shoulder as documented.
+    const right = new THREE.Vector3(-toEnemy.z, 0, toEnemy.x);
 
     // auto distance: keep both in frame when separation grows
     let dist = C.distance + sep * C.separationGain;

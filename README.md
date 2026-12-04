@@ -24,12 +24,15 @@ Third-person arena combat (Next.js + TypeScript + Three.js). Static export, depl
 All data (enemies, parts, gear, skills) is in `src/game/data.ts`; combat tuning in `src/game/config.ts`.
 
 ## Run locally
+Requires **Node.js >= 22.13** (Node 24 recommended). `npm test` runs jsdom + vitest, which need a modern Node — older versions (Node 20, or 22.x below 22.13) crash when starting the test workers.
+
 ```bash
 npm install
 npm run dev          # http://localhost:3000
 npm run typecheck
 npm test             # vitest: rules, headless full-game runs, input/touch, fuzz
 npm run build        # static site in ./out
+npm start            # serve ./out locally
 ```
 
 ## Deploy to GitHub Pages

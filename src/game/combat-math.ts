@@ -1,5 +1,5 @@
 /**
- * Pure combat math — no THREE / DOM dependency so it can be unit tested with `bun test`.
+ * Pure combat math — no THREE / DOM dependency so it can be unit tested with vitest.
  * All shapes live on the XZ plane (y is irrelevant, entities are grounded).
  */
 
