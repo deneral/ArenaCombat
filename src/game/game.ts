@@ -102,7 +102,19 @@ export class Game {
 
     this.hud = new Hud(mount);
     this.hub = new Hub(mount, this.profile, (id) => this.startFight(id));
-    this.dbg = new DebugOverlay(mount, this.scene);
+    this.dbg = new DebugOverlay(mount, this.scene, {
+      heal: () => { this.player.hp = this.player.maxHp; this.player.dead = false; },
+      toggleGodMode: () => {
+        const c = CONFIG as typeof CONFIG & { god?: boolean };
+        c.god = !c.god;
+        return c.god;
+      },
+      damageEnemy: (fraction) => this.enemy.takeDamage(this.enemy.maxHp * fraction),
+      killEnemy: () => this.enemy.takeDamage(this.enemy.hp + 1),
+      forceAttack: (id) => this.enemy.forceAttack(id as AttackId, this.player.pos),
+      reset: () => this.resetRound(false),
+      setWeapon: (weapon) => this.player.setWeapon(weapon as 'sword' | 'dagger' | 'greatsword'),
+    });
 
     // ---- entities ----
     this.player = new Player(this.scene, this.fx, this.camCtl, {
@@ -117,6 +129,7 @@ export class Game {
       this.audio.unlock();
       if (e.repeat) return;
       const k = e.key.toLowerCase();
+      if (k === '`' || k === 'f3') { this.dbg.toggle(); return; }
       if (this.roundState === 'hub') return; // hub is mouse-driven
       switch (k) {
         case 'escape': this.openHub(null); break;
@@ -125,7 +138,6 @@ export class Game {
         case 'a': this.player.requestDodge('left'); break;
         case 'd': this.player.requestDodge('right'); break;
         case 'r': this.resetRound(false); break;
-        case '`': case 'f3': this.dbg.toggle(); break;
       }
     };
     this.onKeyUp = () => undefined;

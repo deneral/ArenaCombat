@@ -23,6 +23,16 @@ export interface DebugContext {
   simTime: number;
 }
 
+export interface DebugActions {
+  heal: () => void;
+  toggleGodMode: () => boolean;
+  damageEnemy: (amount: number) => void;
+  killEnemy: () => void;
+  forceAttack: (id: string) => void;
+  reset: () => void;
+  setWeapon: (weapon: string) => void;
+}
+
 interface Slider {
   label: string;
   min: number;
@@ -42,8 +52,11 @@ export class DebugOverlay {
   private hbGroup = new THREE.Group();
   private scene: THREE.Scene;
   private fps = 60;
+  private actions: DebugActions;
+  private godMode = false;
 
-  constructor(mount: HTMLElement, scene: THREE.Scene) {
+  constructor(mount: HTMLElement, scene: THREE.Scene, actions: DebugActions) {
+    this.actions = actions;
     this.scene = scene;
     this.style = document.createElement('style');
     this.style.textContent = DEBUG_CSS;
@@ -54,15 +67,75 @@ export class DebugOverlay {
     this.root.innerHTML = `
       <pre class="dbg-info"></pre>
       <div class="dbg-panel">
-        <div class="dbg-title">COMBAT TUNING</div>
+        <div class="dbg-title">DEVELOPER TOOLS</div>
+        <div class="dbg-actions">
+          <button data-dev="heal">Heal player</button>
+          <button data-dev="god">God mode: OFF</button>
+          <button data-dev="damage">Damage enemy −25%</button>
+          <button data-dev="kill">Defeat enemy</button>
+          <button data-dev="reset">Reset encounter</button>
+        </div>
+        <label class="dbg-select-label" for="dbg-attack">Force enemy attack</label>
+        <select id="dbg-attack">
+          <option value="snap">Snap</option><option value="pounce">Pounce</option>
+          <option value="rend">Rending Claws</option><option value="hammer">Hammer Fist</option>
+          <option value="slam">Ground Slam</option><option value="boulder">Boulder Toss</option>
+          <option value="pinch">Claw Pinch</option><option value="stinger">Tail Stinger</option>
+          <option value="burrow">Burrow Ambush</option>
+        </select>
+        <button class="dbg-force" data-dev="force">Trigger attack</button>
+        <label class="dbg-select-label" for="dbg-weapon">Test weapon moveset</label>
+        <select id="dbg-weapon"><option value="sword">Sword</option><option value="dagger">Daggers</option><option value="greatsword">Great Sword</option></select>
+        <button class="dbg-force" data-dev="weapon">Equip test weapon</button>
+        <div class="dbg-title dbg-tuning-title">COMBAT TUNING</div>
       </div>
-    `;
+    .dbg-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:10px}
+.dbg-actions button,.dbg-force{border:1px solid rgba(255,255,255,.16);background:#222a35;color:#e8edf4;border-radius:4px;padding:7px 8px;font:600 10px var(--font-geist-sans,sans-serif);cursor:pointer}
+.dbg-actions button:hover,.dbg-force:hover{border-color:#8fa4ba;background:#303b49}
+.dbg-actions button.active{background:#315c51;border-color:#67c9a8}
+.dbg-select-label{display:block;color:#a7adba;font-size:10px;margin:8px 0 4px}
+.dbg-panel select{width:100%;padding:7px;background:#171d27;color:#e8edf4;border:1px solid rgba(255,255,255,.18);border-radius:4px}
+.dbg-force{width:100%;margin-top:5px}
+.dbg-tuning-title{margin-top:14px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12)}
+@media(max-width:700px){.dbg{top:8px;right:8px;max-width:calc(100vw - 16px)}.dbg-info{max-width:calc(100vw - 16px);font-size:9px}.dbg-panel{max-height:58vh;max-width:calc(100vw - 16px)}.dbg-row label{flex-basis:125px}} 
+`;
     mount.appendChild(this.root);
     this.info = this.root.querySelector('.dbg-info') as HTMLPreElement;
     this.panel = this.root.querySelector('.dbg-panel') as HTMLDivElement;
 
     scene.add(this.hbGroup);
     this.buildSliders();
+    this.panel.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-dev]');
+      if (!button) return;
+      const action = button.dataset.dev;
+      if (action === 'heal') this.actions.heal();
+      if (action === 'god') {
+        this.godMode = this.actions.toggleGodMode();
+        button.textContent = `God mode: ${this.godMode ? 'ON' : 'OFF'}.dbg-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:10px}
+.dbg-actions button,.dbg-force{border:1px solid rgba(255,255,255,.16);background:#222a35;color:#e8edf4;border-radius:4px;padding:7px 8px;font:600 10px var(--font-geist-sans,sans-serif);cursor:pointer}
+.dbg-actions button:hover,.dbg-force:hover{border-color:#8fa4ba;background:#303b49}
+.dbg-actions button.active{background:#315c51;border-color:#67c9a8}
+.dbg-select-label{display:block;color:#a7adba;font-size:10px;margin:8px 0 4px}
+.dbg-panel select{width:100%;padding:7px;background:#171d27;color:#e8edf4;border:1px solid rgba(255,255,255,.18);border-radius:4px}
+.dbg-force{width:100%;margin-top:5px}
+.dbg-tuning-title{margin-top:14px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12)}
+@media(max-width:700px){.dbg{top:8px;right:8px;max-width:calc(100vw - 16px)}.dbg-info{max-width:calc(100vw - 16px);font-size:9px}.dbg-panel{max-height:58vh;max-width:calc(100vw - 16px)}.dbg-row label{flex-basis:125px}} 
+`;
+        button.classList.toggle('active', this.godMode);
+      }
+      if (action === 'damage') this.actions.damageEnemy(0.25);
+      if (action === 'kill') this.actions.killEnemy();
+      if (action === 'reset') this.actions.reset();
+      if (action === 'weapon') {
+        const select = this.panel.querySelector<HTMLSelectElement>('#dbg-weapon');
+        if (select) this.actions.setWeapon(select.value);
+      }
+      if (action === 'force') {
+        const select = this.panel.querySelector<HTMLSelectElement>('#dbg-attack');
+        if (select) this.actions.forceAttack(select.value);
+      }
+    });
     this.setVisible(false);
   }
 
@@ -201,7 +274,16 @@ export class DebugOverlay {
         e.state === 'windup' ? `windup ${e.attackT.toFixed(2)}/${(def.windup * CONFIG.tuning.windupMult).toFixed(2)}` :
         e.state === 'active' ? `ACTIVE ${e.attackT.toFixed(2)}/${def.active}` :
         e.state === 'recovery' ? `recovery ${e.attackT.toFixed(2)}/${def.recovery}` : '';
-      attackLine = `attack: ${def.name} [${phase}] resolved=${e.attackResolved} perfect=${e.perfectDodged}`;
+      attackLine = `attack: ${def.name} [${phase}] resolved=${e.attackResolved} perfect=${e.perfectDodged}.dbg-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:10px}
+.dbg-actions button,.dbg-force{border:1px solid rgba(255,255,255,.16);background:#222a35;color:#e8edf4;border-radius:4px;padding:7px 8px;font:600 10px var(--font-geist-sans,sans-serif);cursor:pointer}
+.dbg-actions button:hover,.dbg-force:hover{border-color:#8fa4ba;background:#303b49}
+.dbg-actions button.active{background:#315c51;border-color:#67c9a8}
+.dbg-select-label{display:block;color:#a7adba;font-size:10px;margin:8px 0 4px}
+.dbg-panel select{width:100%;padding:7px;background:#171d27;color:#e8edf4;border:1px solid rgba(255,255,255,.18);border-radius:4px}
+.dbg-force{width:100%;margin-top:5px}
+.dbg-tuning-title{margin-top:14px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12)}
+@media(max-width:700px){.dbg{top:8px;right:8px;max-width:calc(100vw - 16px)}.dbg-info{max-width:calc(100vw - 16px);font-size:9px}.dbg-panel{max-height:58vh;max-width:calc(100vw - 16px)}.dbg-row label{flex-basis:125px}} 
+`;
     }
     const inv = p.invulnerable;
     const lastPerfect = ctx.lastPerfectAt !== null ? `${(ctx.simTime - ctx.lastPerfectAt).toFixed(1)}s ago` : 'never';
@@ -249,4 +331,13 @@ const DEBUG_CSS = `
 .dbg-row span{flex:0 0 40px;text-align:right;color:#e8ebf0;font-variant-numeric:tabular-nums}
 .dbg-panel::-webkit-scrollbar{width:6px}
 .dbg-panel::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:3px}
+.dbg-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:10px}
+.dbg-actions button,.dbg-force{border:1px solid rgba(255,255,255,.16);background:#222a35;color:#e8edf4;border-radius:4px;padding:7px 8px;font:600 10px var(--font-geist-sans,sans-serif);cursor:pointer}
+.dbg-actions button:hover,.dbg-force:hover{border-color:#8fa4ba;background:#303b49}
+.dbg-actions button.active{background:#315c51;border-color:#67c9a8}
+.dbg-select-label{display:block;color:#a7adba;font-size:10px;margin:8px 0 4px}
+.dbg-panel select{width:100%;padding:7px;background:#171d27;color:#e8edf4;border:1px solid rgba(255,255,255,.18);border-radius:4px}
+.dbg-force{width:100%;margin-top:5px}
+.dbg-tuning-title{margin-top:14px;padding-top:10px;border-top:1px solid rgba(255,255,255,.12)}
+@media(max-width:700px){.dbg{top:8px;right:8px;max-width:calc(100vw - 16px)}.dbg-info{max-width:calc(100vw - 16px);font-size:9px}.dbg-panel{max-height:58vh;max-width:calc(100vw - 16px)}.dbg-row label{flex-basis:125px}} 
 `;

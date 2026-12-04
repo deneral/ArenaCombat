@@ -431,41 +431,97 @@ export class Player {
   private syncMesh(): void {
     this.group.position.set(this.pos.x, this.pos.y + CONFIG.player.capsuleHeight / 2, this.pos.z);
 
-    // procedural body animation ----------------------------
+    // Procedural animation rig: the rendered player remains the same plain capsule.
+    // Motion is communicated through the capsule's orientation, pivot offset and travel.
     this.body.rotation.set(0, 0, 0);
     this.body.position.set(0, 0, 0);
+    const smooth = (a: number, b: number, x: number) => {
+      const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
 
-    // dodge lean + roll: tilt into the dodge direction (local space of facing)
     if (this.dodgePhase !== 'none') {
       const D = CONFIG.player.dodge;
+      const elapsed = this.dodgeElapsed();
       const total = D.startup + D.active + D.recovery;
-      const t = this.dodgeElapsed() / total;
-      // local-space dodge vector (relative to group facing)
+      const t = THREE.MathUtils.clamp(elapsed / total, 0, 1);
+      const activeIn = smooth(D.startup / total * 0.45, (D.startup + D.active * 0.35) / total, t);
+      const activeOut = 1 - smooth((D.startup + D.active * 0.65) / total, (D.startup + D.active + D.recovery * 0.55) / total, t);
+      const pulse = Math.max(0, Math.min(activeIn, activeOut));
       const fwd = new THREE.Vector3(Math.sin(this.group.rotation.y), 0, Math.cos(this.group.rotation.y));
-      const right = new THREE.Vector3(-fwd.z, 0, fwd.x); // character's right hand
-      const local = new THREE.Vector3()
-        .addScaledVector(fwd, this.dodgeDir.dot(fwd))
-        .addScaledVector(right, this.dodgeDir.dot(right));
-      const amt = Math.sin(Math.min(t, 1) * Math.PI) * 0.55; // in-out lean (head leads into the dodge)
-      this.body.rotation.x = local.z * amt;
-      this.body.rotation.z = local.x * amt;
-      this.body.position.y = -0.12 * Math.sin(Math.min(t, 1) * Math.PI); // slight crouch
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      const forwardness = this.dodgeDir.dot(fwd);
+      const sideness = this.dodgeDir.dot(right);
+      const isForwardRoll = Math.abs(forwardness) > Math.abs(sideness);
+      if (isForwardRoll) {
+        // A compact shoulder-led somersault; no change to the capsule geometry or scale.
+        const sign = forwardness >= 0 ? 1 : -1;
+        this.body.rotation.x = sign * (0.28 + pulse * Math.PI * 1.65);
+        this.body.rotation.z = sideness * 0.18;
+        this.body.position.y = -0.2 * pulse - 0.08 * Math.sin(Math.PI * t);
+      } else {
+        // Lateral dodge reads as a low, fast slide with a strong directional bank.
+        this.body.rotation.x = -0.48 * pulse;
+        this.body.rotation.z = -Math.sign(sideness || 1) * (0.18 + pulse * 0.5);
+        this.body.position.y = -0.3 * pulse;
+      }
     }
 
-    // attack poses
-    const step = this.curStep;
+    // Distinct silhouettes for weapon families, while the player stays a featureless capsule.
+    const phaseT = this.attackPhaseT;
+    const phaseDuration = this.attackPhase === 'windup' ? step.windup
+      : this.attackPhase === 'active' ? step.active
+      : this.attackPhase === 'recovery' ? step.recovery : 1;
+    const p = THREE.MathUtils.clamp(phaseT / Math.max(phaseDuration, 0.001), 0, 1);
+    const swing = Math.sin(p * Math.PI);
+    const weapon = this.weaponClass.id;
     if (this.attackPhase === 'charge') {
       const lv = this.weaponClass.charge!.levels;
       const f = Math.min(1, this.chargeT / lv[lv.length - 1].time);
-      this.body.rotation.x = 0.25 + 0.2 * f; // wind up back, crouch low
-      this.body.position.y = -0.1 - 0.12 * f;
-    } else if (this.attackPhase === 'approach') this.body.rotation.x = -0.45;
-    else if (this.attackPhase === 'windup') this.body.rotation.x = 0.12;
-    else if (this.attackPhase === 'active') {
-      const sway = this.weaponClass.id === 'dagger' ? (this.comboStep % 2 ? 0.35 : -0.35) : 0;
+      this.body.rotation.x = 0.35 + 0.3 * f;
+      this.body.rotation.z = -0.12;
+      this.body.position.y = -0.16 - 0.12 * f;
+    } else if (this.attackPhase === 'approach') {
       this.body.rotation.x = -0.5;
-      this.body.rotation.z = sway;
-    } else if (this.attackPhase === 'recovery') this.body.rotation.x = 0.25 * (1 - this.attackPhaseT / step.recovery);
+      this.body.position.y = -0.08;
+    } else if (this.attackPhase === 'windup') {
+      const anticipation = 1 - smooth(0.55, 1, p);
+      if (weapon === 'greatsword') {
+        this.body.rotation.x = 0.38 * anticipation;
+        this.body.rotation.z = -0.18 * anticipation;
+        this.body.position.y = -0.12;
+      } else if (weapon === 'dagger' || weapon === 'dual_blades') {
+        this.body.rotation.x = -0.12 * anticipation;
+        this.body.rotation.z = (this.comboStep % 2 ? 1 : -1) * 0.22 * anticipation;
+      } else if (weapon === 'hammer') {
+        this.body.rotation.x = 0.48 * anticipation;
+        this.body.position.y = -0.18;
+      } else {
+        this.body.rotation.x = 0.2 * anticipation;
+        this.body.rotation.z = -0.12 * anticipation;
+      }
+    } else if (this.attackPhase === 'active') {
+      const strike = Math.sin(p * Math.PI);
+      if (weapon === 'greatsword' || weapon === 'hammer') {
+        this.body.rotation.x = -0.72 * strike;
+        this.body.rotation.z = 0.2 * (this.comboStep % 2 ? -1 : 1) * strike;
+        this.body.position.y = -0.1;
+      } else if (weapon === 'dagger' || weapon === 'dual_blades') {
+        this.body.rotation.x = -0.28 * strike;
+        this.body.rotation.z = (this.comboStep % 2 ? -1 : 1) * 0.52 * strike;
+      } else if (weapon === 'spear' || weapon === 'lance') {
+        this.body.rotation.x = -0.58 * strike;
+        this.body.rotation.z = 0.08 * strike;
+      } else {
+        this.body.rotation.x = -0.52 * strike;
+        this.body.rotation.z = (this.comboStep % 2 ? -1 : 1) * 0.3 * strike;
+      }
+    } else if (this.attackPhase === 'recovery') {
+      const recover = 1 - smooth(0, 1, p);
+      this.body.rotation.x = 0.28 * recover;
+      this.body.rotation.z = (weapon === 'dagger' ? 0.12 : 0.06) * recover;
+      this.body.position.y = -0.04 * recover;
+    }
 
     // charge ring: grows and heats up with the charge level
     if (this.attackPhase === 'charge') {
