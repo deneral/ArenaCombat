@@ -23,10 +23,7 @@ import { Hub, type HubResult } from './hub';
 import { Profile } from './profile';
 import { ELEMENTS, PARTS, enemyById } from './data';
 import type { AilmentType } from './data';
-import { DebugOverlay, type DevAction, type DevFlag, type DevHost } from './debug';
-import type { DodgeKey } from './player';
-import type { WeaponType } from './data';
-import { installTheme } from './theme';
+import { DebugOverlay } from './debug';
 import { meleeInRange, pointInArc, pointInLunge, pointInCircle } from './combat-math';
 
 export class Game {
@@ -44,10 +41,6 @@ export class Game {
   private currentEnemyId = 'sentinel';
   private pendingResult: HubResult | null = null;
   private dbg: DebugOverlay;
-  // dev panel state
-  private devFlags: Record<DevFlag, boolean> = { god: false, freeze: false, onehit: false, counter: false, hitboxes: true };
-  private devWeapon: WeaponType | null = null;
-  private devTimeScale = 1;
   player: Player;
   enemy: Enemy;
 
@@ -107,10 +100,21 @@ export class Game {
     this.telegraphs = new Telegraphs(this.scene);
     this.camCtl = new CameraController(this.camera);
 
-    installTheme();
-    this.hud = new Hud(mount, { onMenu: () => this.openHub(null) });
+    this.hud = new Hud(mount);
     this.hub = new Hub(mount, this.profile, (id) => this.startFight(id));
-    this.dbg = new DebugOverlay(mount, this.scene, this.devHost());
+    this.dbg = new DebugOverlay(mount, this.scene, {
+      heal: () => { this.player.hp = this.player.maxHp; this.player.dead = false; },
+      toggleGodMode: () => {
+        const c = CONFIG as typeof CONFIG & { god?: boolean };
+        c.god = !c.god;
+        return c.god;
+      },
+      damageEnemy: (fraction) => this.enemy.takeDamage(this.enemy.maxHp * fraction),
+      killEnemy: () => this.enemy.takeDamage(this.enemy.hp + 1),
+      forceAttack: (id) => this.enemy.forceAttack(id as AttackId, this.player.pos),
+      reset: () => this.resetRound(false),
+      setWeapon: (weapon) => this.player.setWeapon(weapon as 'sword' | 'dagger' | 'greatsword'),
+    });
 
     // ---- entities ----
     this.player = new Player(this.scene, this.fx, this.camCtl, {
@@ -140,17 +144,16 @@ export class Game {
     this.onMouseDown = (e: MouseEvent) => {
       this.audio.unlock();
       if (performance.now() - this.lastTouchAt < 600) return; // ignore emulated mouse after touch
-      if (e.button === 0 && this.roundState === 'fighting' && !isUi(e.target)) this.player.pressAttack();
+      if (e.button === 0 && this.roundState === 'fighting' && !this.dbg.isUiEvent(e.target as HTMLElement | null)) this.player.pressAttack();
     };
     this.onMouseUp = (e: MouseEvent) => {
       if (performance.now() - this.lastTouchAt < 600) return;
-      if (isUi(e.target)) { this.player.releaseAttack(); return; }
       if (e.button === 0) this.player.releaseAttack();
     };
     // touch: SWIPE = dodge in the swipe direction (camera-relative), TAP = attack
     this.onTouchStart = (e: TouchEvent) => {
       this.audio.unlock();
-      if (this.roundState !== 'fighting' || e.touches.length !== 1 || isUi(e.target)) { this.touch = null; return; }
+      if (this.roundState !== 'fighting' || e.touches.length !== 1) { this.touch = null; return; }
       const t = e.touches[0];
       this.touch = { x: t.clientX, y: t.clientY, t: performance.now(), holding: false, swiped: false };
     };
@@ -208,7 +211,7 @@ export class Game {
         toggleDebug: () => this.dbg.toggle(),
         teleport: (x: number, z: number) => this.player.teleport(x, z),
         forceAttack: (id: AttackId) => this.enemy.forceAttack(id, this.player.pos),
-        setGodMode: (on: boolean) => { this.devFlags.god = on; (CONFIG as { god?: boolean }).god = on; },
+        setGodMode: (on: boolean) => { (CONFIG as { god?: boolean }).god = on; },
         damageEnemy: (n: number) => this.enemy.takeDamage(n),
         damagePlayer: (n: number) => this.player.takeDamage(n),
         reset: () => this.resetRound(false),
@@ -265,7 +268,7 @@ export class Game {
       this.timeScale = 1;
     }
 
-    const dt = rdt * this.timeScale * this.devTimeScale;
+    const dt = rdt * this.timeScale;
     this.simTime += dt;
 
     // ---- update entities ----
@@ -277,17 +280,10 @@ export class Game {
     }
     const pa = this.player.attackPhase;
     this.player.update(dt, this.enemy.pos, this.enemy.radius);
-    const idleEnemy = this.enemy.state === 'idle' || this.enemy.state === 'position';
-    if (!(this.devFlags.freeze && idleEnemy)) {
-      this.enemy.update(dt, this.player.pos, {
-        attacking: pa === 'approach' || pa === 'charge' || pa === 'windup' || pa === 'active',
-        vulnerable: pa === 'recovery' || this.player.dodgePhase === 'recovery',
-      });
-    }
-    if (this.devFlags.counter && this.roundState === 'fighting' && !this.player.dead) {
-      this.counterT = CONFIG.perfectDodge.counterWindow;
-      this.player.setCounterGlow(true);
-    }
+    this.enemy.update(dt, this.player.pos, {
+      attacking: pa === 'approach' || pa === 'charge' || pa === 'windup' || pa === 'active',
+      vulnerable: pa === 'recovery' || this.player.dodgePhase === 'recovery',
+    });
     this.separateBodies();
 
     // ---- resolve combat ----
@@ -309,7 +305,6 @@ export class Game {
     this.camCtl.update(rdt, this.player.pos, this.enemy.pos, this.timeScale < 1 ? 0.985 : 1);
     this.hud.update(rdt);
     this.hudTick();
-    this.dbg.tick(rdt);
     this.debugTick(rdt);
 
     // ---- round management ----
@@ -353,7 +348,6 @@ export class Game {
           this.audio.counter();
         }
         if (staggered) dmg *= CONFIG.ailments.stagger.damageTakenMultiplier;
-        if (this.devFlags.onehit) dmg = 99999;
 
         this.enemy.takeDamage(dmg);
         // status weapons: buildup of ONE ailment per hit (scaled by the matching skill)
@@ -380,7 +374,6 @@ export class Game {
           if (elemMult > 1) this.fx.ring(contact.clone().setY(0.05), 1.3, 0.3, hex, 0.3);
         }
         this.audio.hitEnemy();
-        this.player.hitConnected(big ? 1.5 : H.dmgMult < 0.7 ? 0.5 : 1);
         this.hitstop(big ? { duration: CONFIG.hitstop.onPlayerHit.duration * 1.6, scale: CONFIG.hitstop.onPlayerHit.scale } : H.dmgMult < 0.7 ? { duration: 0.04, scale: 0.1 } : CONFIG.hitstop.onPlayerHit);
         this.camCtl.addTrauma(big ? 0.34 : H.dmgMult < 0.7 ? 0.1 : 0.22);
         this.ailmentFx(fired);
@@ -429,13 +422,12 @@ export class Game {
       this.enemy.attackResolved = true;
       this.enemy.perfectDodged = true;
       this.triggerPerfectDodge(hb);
-    } else if (!this.player.dead && !this.devFlags.god) {
+    } else if (!this.player.dead && !(CONFIG as { god?: boolean }).god) {
       // ---- PLAYER HIT ----
       this.enemy.attackResolved = true;
       const def = this.enemy.attackDef!;
       const dmg = def.damage * CONFIG.tuning.enemyDamageMult * this.enemy.def.damageMult * (1 - this.profile.loadout().mods.defense);
       this.player.takeDamage(dmg);
-      this.player.hurt(this.enemy.pos.x, this.enemy.pos.z);
       this.player.interrupt();
       this.audio.hurt();
       this.hud.damageVignette();
@@ -449,7 +441,7 @@ export class Game {
   //  PERFECT DODGE
   // ================================================================
 
-  private triggerPerfectDodge(hb?: HitboxSample): void {
+  private triggerPerfectDodge(hb: HitboxSample): void {
     const PD = CONFIG.perfectDodge;
     // time dilation
     this.slowmoT = PD.slowmoHold + PD.slowmoRelease;
@@ -504,13 +496,6 @@ export class Game {
     const scale = wc === 'greatsword' ? 1.35 + (H.label ? 0.35 : 0) : wc === 'dagger' ? 0.75 : 1;
     const tilt = wc === 'dagger' ? (H.step % 2 ? 0.7 : -0.7) : 0;
     this.fx.slash(p, facing, scale, tilt);
-    if (wc === 'greatsword') {
-      // heavy swings shake the ground where the blade lands
-      const impact = this.player.pos.clone().addScaledVector(fwd, Math.min(H.range * 0.75, 2.6));
-      this.fx.ring(impact, H.label ? 3.2 : 2.0, 0.4, 0xffb020, 0.25);
-      this.fx.sparks(new THREE.Vector3(impact.x, 0.2, impact.z), H.label ? 22 : 10, 'white');
-      this.camCtl.addTrauma(H.label ? 0.3 : 0.12);
-    }
   }
 
   private onPlayerDodgeStart(): void {
@@ -523,7 +508,7 @@ export class Game {
       this.afterimageTimer -= dt;
       if (this.afterimageTimer <= 0) {
         this.afterimageTimer = CONFIG.player.dodge.afterimageInterval;
-        this.fx.afterimage(this.player.group, this.player.body);
+        this.fx.afterimage(this.player.group.position, this.player.group.rotation.y, this.player.body.rotation);
       }
     } else {
       this.afterimageTimer = 0;
@@ -617,7 +602,6 @@ export class Game {
   private enterVictory(): void {
     if (this.roundState !== 'fighting') return;
     this.roundState = 'victory';
-    this.player.setVictory(true);
     this.restartT = 2.8;
     this.audio.victory();
     const def = this.enemy.def;
@@ -665,7 +649,6 @@ export class Game {
     this.hud.setEnemy(this.enemy.def.name);
     this.hub.hide();
     this.hud.setVisible(true);
-    this.hud.showHints();
     this.resetRound(false);
   }
 
@@ -673,7 +656,7 @@ export class Game {
     if (next) this.round++;
     const L = this.profile.loadout();
     this.player.applyGear(L.mods.hp, L.mods.iframes);
-    this.player.setWeapon(this.devWeapon ?? L.wtype);
+    this.player.setWeapon(L.wtype);
     this.roundState = 'fighting';
     this.restartT = 0;
     this.counterT = 0;
@@ -689,71 +672,6 @@ export class Game {
     this.hud.hideOverlay();
     this.camCtl.reset();
     this.camCtl.snap(this.player.pos, this.enemy.pos);
-  }
-
-  // ================================================================
-  //  DEV PANEL HOST
-  // ================================================================
-
-  private devHost(): DevHost {
-    return {
-      player: () => this.player,
-      inFight: () => this.roundState === 'fighting',
-      flag: (f) => this.devFlags[f],
-      setFlag: (f, on) => {
-        this.devFlags[f] = on;
-        if (f === 'god') (CONFIG as { god?: boolean }).god = on;
-        if (f === 'counter' && !on) { this.counterT = 0; this.player.setCounterGlow(false); }
-      },
-      weaponOverride: () => this.devWeapon,
-      setWeaponOverride: (w) => {
-        this.devWeapon = w;
-        this.player.setWeapon(w ?? this.profile.loadout().wtype);
-      },
-      devTimeScale: () => this.devTimeScale,
-      setDevTimeScale: (v) => { this.devTimeScale = v; },
-      act: (a, arg) => this.devAct(a, arg),
-    };
-  }
-
-  private devAct(a: DevAction, arg?: string): void {
-    const fighting = this.roundState === 'fighting';
-    switch (a) {
-      case 'unlockAll': this.profile.unlockAll(); this.hub.refresh(); return;
-      case 'give10': this.profile.giveAll(10); this.hub.refresh(); return;
-      case 'give99': this.profile.giveAll(99); this.hub.refresh(); return;
-      case 'resetSave': this.profile.reset(); this.hub.refresh(); return;
-      case 'enemy': if (arg) this.startFight(arg); return;
-      case 'restart': this.resetRound(false); return;
-    }
-    if (!fighting) return;
-    const p = this.player;
-    const e = this.enemy;
-    switch (a) {
-      case 'healPlayer': if (p.dead) this.resetRound(false); else p.hp = p.maxHp; break;
-      case 'hurtPlayer': p.takeDamage(20); p.hurt(e.pos.x, e.pos.z); this.hud.damageVignette(); break;
-      case 'killPlayer': p.takeDamage(99999); break;
-      case 'killEnemy': e.takeDamage(99999); break;
-      case 'healEnemy': if (e.dead) this.resetRound(false); else e.hp = e.maxHp; break;
-      case 'perfect': this.triggerPerfectDodge(); break;
-      case 'nearEnemy': {
-        const dx = p.pos.x - e.pos.x;
-        const dz = p.pos.z - e.pos.z;
-        const m = Math.hypot(dx, dz) || 1;
-        const d = e.radius + 2.2;
-        p.teleport(e.pos.x + (dx / m) * d, e.pos.z + (dz / m) * d);
-        break;
-      }
-      case 'poison':
-      case 'paralysis':
-      case 'stagger': this.ailmentFx(e.applyAilments({ [a]: 9999 }, 1)); break;
-      case 'attack': if (arg) e.forceAttack(arg, p.pos); break;
-      case 'dodge': p.requestDodge(arg as DodgeKey); break;
-      case 'swing': p.pressAttack(); p.releaseAttack(); break;
-      case 'flinch': p.hurt(e.pos.x, e.pos.z); break;
-      case 'impact': p.hitConnected(1.5); break;
-      case 'pulse': p.anim.pulse(); break;
-    }
   }
 
   // ---- external snapshot (window.__game.state()) ----
@@ -817,9 +735,4 @@ export class Game {
     this.renderer.domElement.remove();
     delete (window as unknown as Record<string, unknown>).__game;
   }
-}
-
-/** True when a DOM event came from a button / panel (HUD, hub, dev) and must not act as game input. */
-function isUi(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('[data-ui]') !== null;
 }

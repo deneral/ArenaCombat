@@ -6,11 +6,10 @@ Third-person arena combat (Next.js + TypeScript + Three.js). Static export, depl
 | Input | Action |
 |---|---|
 | LMB / tap | Attack |
-| W A S D / swipe | Roll in that direction (relative to the camera; swipe works at any angle) |
+| W A S D / swipe | Directional evade: forward/back somersault, lateral low slide |
 | R | Restart the fight |
 | ESC | Retreat to the hub |
-| ` or F3 / DEV button | Dev panel |
-| ☰ button | Retreat to the hub (touch has no Esc) |
+| ` or F3 | Developer panel (works in the hub and arena) |
 
 ## Systems
 - **Perfect dodge**: slow motion (0.2x for ~0.85s, then ramps back) + 2s counter window (1.4x damage, 2.1x ailment buildup).
@@ -20,30 +19,11 @@ Third-person arena combat (Next.js + TypeScript + Three.js). Static export, depl
   Attack Up, Elemental Attack, Poison Attack, Paralysis Attack, Stagger Attack (buildup %), Toxic Blow (poison damage), Evade Extender (dodge i-frames), Health Boost, Defense Up, Counter Boost (counter damage).
   Add new skills in `SKILLS` in `src/game/data.ts`; each is just a name, a max level and a numeric effect.
 - **Ailments**: poison (DoT), paralysis (lock), stagger (vulnerable). Thresholds live on enemies. Only active poison/paralysis are shown in the HUD.
-- **Hub**: Choose Fight, Forge Gear (8 slots), Equipment, Inventory. Progress is saved in localStorage.
+- **Developer panel**: heal, god mode, damage/defeat the enemy, reset the encounter, force a named enemy attack, swap weapon movesets, inspect live state/hitboxes and tune combat values.
+- **Player animation**: the player remains a featureless white capsule. Dodge phases use directional somersaults or low lateral slides; attack anticipation, impact and recovery poses vary by weapon family without adding visible equipment or changing the capsule volume.
+- **Hub**: Choose Fight, Forge Gear (8 slots), Equipment, Inventory. Progress is saved in localStorage. The hub uses a restrained field-kit palette: deep blue-charcoal surfaces, warm ember action accents, muted sage/teal information accents, and warm off-white text. Layout reflows to a single-column mobile view.
 
 All data (enemies, parts, gear, skills) is in `src/game/data.ts`; combat tuning in `src/game/config.ts`.
-
-## Dev panel
-Open with the floating **DEV** button (touch friendly) or `` ` `` / F3. Works in the hub and in fights. Tapping the active tab collapses it.
-- **Cheats**: god mode, one-hit kills, counter always ready, heal / hurt / die, perfect dodge, freeze enemy AI, kill / heal enemy, force poison / paralysis / stagger, force any enemy attack, switch enemy, weapon class override, time scale, unlock all gear, +10 / +99 materials, reset save.
-- **Anim**: trigger real dodges (4 directions) and swings, dodge style (auto / roll / slide), flinch / impact / pulse, a **clip viewer** (every authored animation with play, loop, speed and a scrubber) and live animation tuning.
-- **Tune**: combat and camera sliders (mutate `CONFIG` live).
-- **Info**: live enemy / player state and the hitbox wireframe toggle.
-
-## Player animation
-Procedural and capsule-only (`src/game/player-anim.ts`, tuned in `CONFIG.anim`). A capsule is symmetric around its axis, so yaw is invisible; motion is told with lean, squash and stretch, tumble, whirl, hop height, tremble, emissive flash and a spring layer for flinch / recoil.
-- **Dodge**: forward and sideways = tumbling **roll** (crouch, fold into a ball, whole-turn tumble, pop up with overshoot); backward = **slide** (feet lead, torso lags, low skid). `CONFIG.anim.dodgeStyle` forces either.
-- **Sword**: coil right, sweep across, snap back. **Daggers**: low stance, alternating slashes, thrust, whirling finisher. **Great Sword**: rear up, drive into the ground, tremor; charging trembles and heats up; charged and max-charge releases get bigger poses, max charge whirls.
-- Also: dash-in lean, idle breathing, hurt flinch (away from the attacker), counter-ready crouch with cyan glow, death topple, victory hops, dust puffs.
-- `tests/player-anim.test.ts` checks every clip against real capsule geometry (never below the floor, no hovering, no pops between phases, roll direction, whole-turn tumbles).
-
-## Design system
-"Ember & Slate", defined once in `src/game/theme.ts` and exposed as `--ac-*` CSS variables plus base classes (`.ac-btn`, `.ac-chip`, `.ac-card`, `.ac-label`, `.ac-bar`, `.ac-icon-btn`). HUD, hub and dev panel use only these.
-- Dark slate surfaces and one hot accent. Ember = primary action / danger, cyan = perfect dodge / counter, amber = warning / charge, green = success / poison. Element and rarity colors come from `data.ts`.
-- Quiet by default: small uppercase muted labels, bright tabular numbers, details behind a tap.
-- Thumb first: 44px touch targets, bottom tab bar and bottom sheets on phones, safe-area insets everywhere.
-- 4px spacing grid, three radii, one label style.
 
 ## Run locally
 Requires **Node.js >= 22.13** (Node 24 recommended). `npm test` runs jsdom + vitest, which need a modern Node — older versions (Node 20, or 22.x below 22.13) crash when starting the test workers.

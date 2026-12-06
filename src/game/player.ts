@@ -11,28 +11,6 @@ import { dodgeDirFromKey, dodgeDirFromScreen, dodgeSpeedAt } from './combat-math
 import { WEAPON_CLASSES, type WeaponClass, type WeaponStep, type WeaponType } from './data';
 import type { Effects } from './effects';
 import type { CameraController } from './camera-controller';
-import { PlayerAnimator, dodgeStyleFor, type AnimInput, type DodgeStyle, type Resolved } from './player-anim';
-
-/**
- * Apply resolved animation numbers to a body mesh. Shared with tests so the real composition is verified:
- * rotation = lean (pitch + roll) * tumble (around a horizontal axis), scale = volume-preserving squash & stretch.
- */
-const _qLean = new THREE.Quaternion();
-const _qTumble = new THREE.Quaternion();
-const _eLean = new THREE.Euler();
-const _axis = new THREE.Vector3();
-export function applyResolved(body: THREE.Object3D, r: Resolved): void {
-  _eLean.set(r.leanF, 0, r.leanR, 'XZY');
-  _qLean.setFromEuler(_eLean);
-  if (Math.abs(r.tumble) > 1e-4) {
-    _axis.set(r.axisX, 0, r.axisZ).normalize();
-    _qTumble.setFromAxisAngle(_axis, r.tumble);
-    _qLean.multiply(_qTumble);
-  }
-  body.quaternion.copy(_qLean);
-  body.position.set(0, r.oy, 0);
-  body.scale.set(r.sx, r.sy, r.sz);
-}
 
 export type DodgeKey = 'forward' | 'back' | 'left' | 'right';
 /** A dodge request: a WASD key, or a screen-space swipe vector (sy: down is +). */
@@ -100,18 +78,6 @@ export class Player {
   private fwd2 = new THREE.Vector2(0, 1);
   private counterGlow = 0;
 
-  // animation
-  readonly anim = new PlayerAnimator();
-  private bodyMat: THREE.MeshStandardMaterial;
-  private dodgeStyle: DodgeStyle = 'roll';
-  private dodgeLocal = { r: 0, f: 1 };
-  private releaseLevel = -1;
-  private deadT = 0;
-  private victory = false;
-  private victoryT = 0;
-  private dustT = 0;
-  private preview: Resolved | null = null;
-
   constructor(scene: THREE.Scene, private fx: Effects, private camCtl: CameraController, private events: PlayerEvents) {
     // pure white capsule, no features, no equipment
     const capsuleGeo = new THREE.CapsuleGeometry(CONFIG.player.radius, CONFIG.player.capsuleHeight - 2 * CONFIG.player.radius, 8, 16);
@@ -122,7 +88,6 @@ export class Player {
       emissive: 0xffffff,
       emissiveIntensity: 0.08,
     });
-    this.bodyMat = mat;
     const mesh = new THREE.Mesh(capsuleGeo, mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -241,13 +206,6 @@ export class Player {
       : dodgeDirFromScreen(key.sx, key.sy, this.fwd2.x, this.fwd2.y);
     this.dodgeDir.set(d.x, 0, d.z).normalize();
     this.dodgeDirLabel = typeof key === 'string' ? key : 'swipe';
-    // direction in the character's own frame (drives roll axis / slide lean)
-    const ry = this.group.rotation.y;
-    const fx = Math.sin(ry);
-    const fz = Math.cos(ry);
-    this.dodgeLocal.f = this.dodgeDir.x * fx + this.dodgeDir.z * fz;
-    this.dodgeLocal.r = this.dodgeDir.x * -fz + this.dodgeDir.z * fx;
-    this.dodgeStyle = dodgeStyleFor(this.dodgeLocal.f);
     this.dodgePhase = 'startup';
     this.dodgePhaseT = 0;
     this.bufferedDodge = null;
@@ -293,7 +251,6 @@ export class Player {
       this.currentHit = { range: rel.range, dmgMult: rel.dmgMult, statusMult: rel.statusMult, label: '', step: 0 };
     }
     this.releaseMode = 'charged';
-    this.releaseLevel = lvl;
     this.chargeT = 0;
     this.chargeLevel = -1;
     this.chargeMat.opacity = 0;
@@ -325,12 +282,11 @@ export class Player {
     this.enemyRadius = enemyRadius;
     this.target = enemyPos;
     if (this.dead) {
-      this.deadT += dt;
       this.pos.y = Math.max(this.pos.y - dt * 2, 0);
-      this.syncMesh(dt);
+      this.group.rotation.z = THREE.MathUtils.lerp(this.group.rotation.z, Math.PI / 2.2, Math.min(1, dt * 3));
+      this.syncMesh();
       return;
     }
-    if (this.victory) this.victoryT += dt;
 
     // face the enemy (smooth) — combat stance
     const face = Math.atan2(enemyPos.x - this.pos.x, enemyPos.z - this.pos.z);
@@ -339,26 +295,7 @@ export class Player {
     this.updateDodge(dt);
     this.updateAttack(dt, enemyPos);
     this.clampToArena();
-    this.updateDust(dt);
-    this.syncMesh(dt);
-  }
-
-  /** Dust puffs: rolls and slides kick up dirt, dashes and heavy recoveries scuff the floor. */
-  private updateDust(dt: number): void {
-    if (!CONFIG.anim.dust) return;
-    const rolling = this.dodgePhase === 'active' || (this.dodgePhase === 'recovery' && this.dodgePhaseT < 0.1);
-    const dashing = this.attackPhase === 'approach';
-    if (!rolling && !dashing) {
-      this.dustT = 0;
-      return;
-    }
-    this.dustT -= dt;
-    if (this.dustT > 0) return;
-    this.dustT = dashing ? 0.05 : this.dodgeStyle === 'slide' ? 0.03 : 0.045;
-    const dir = dashing
-      ? this.fwd2.set(this.target.x - this.pos.x, this.target.z - this.pos.z).normalize()
-      : this.fwd2.set(this.dodgeDir.x, this.dodgeDir.z);
-    this.fx.dust(this.pos, dir.x, dir.y, this.dodgeStyle === 'slide' && !dashing ? 3 : 2);
+    this.syncMesh();
   }
 
   private updateDodge(dt: number): void {
@@ -427,10 +364,7 @@ export class Player {
         const before = this.chargeLevel;
         this.chargeT = Math.min(this.chargeT + dt, lv[lv.length - 1].time + 0.4);
         lv.forEach((l, i) => { if (this.chargeT >= l.time) this.chargeLevel = i; });
-        if (this.chargeLevel !== before) {
-          this.anim.pulse();
-          this.events.onChargeLevel?.(this.chargeLevel);
-        }
+        if (this.chargeLevel !== before) this.events.onChargeLevel?.(this.chargeLevel);
         break;
       }
       case 'approach': {
@@ -494,62 +428,99 @@ export class Player {
     this.pos.y = 0;
   }
 
-  private buildAnimInput(): AnimInput {
-    const D = CONFIG.player.dodge;
-    const input: AnimInput = {
-      dead: this.dead,
-      deadT: this.deadT,
-      victory: this.victory,
-      victoryT: this.victoryT,
-      counterReady: this.counterGlow > 0,
-      dodge: null,
-      attack: null,
-    };
-    if (this.dodgePhase !== 'none') {
-      input.dodge = {
-        phase: this.dodgePhase,
-        t: this.dodgePhaseT,
-        startup: D.startup,
-        active: D.active + this.iframeBonus,
-        recovery: D.recovery,
-        r: this.dodgeLocal.r,
-        f: this.dodgeLocal.f,
-        style: this.dodgeStyle,
-      };
-    } else if (this.attackPhase !== 'none') {
-      const ch = this.weaponClass.charge;
-      const lastLevelTime = ch ? ch.levels[ch.levels.length - 1].time : 1;
-      const releasing = this.releaseMode === 'charged';
-      input.attack = {
-        phase: this.attackPhase,
-        t: this.attackPhaseT,
-        weapon: this.weaponClass.id,
-        step: this.comboStep,
-        windup: this.curStep.windup,
-        active: this.curStep.active,
-        recovery: this.curStep.recovery,
-        charge: Math.min(1, this.chargeT / lastLevelTime),
-        chargeLevel: this.attackPhase === 'charge' ? this.chargeLevel : releasing ? this.releaseLevel : -1,
-        charged: releasing && this.attackPhase !== 'charge' && this.attackPhase !== 'approach',
-      };
-    }
-    return input;
-  }
-
-  private syncMesh(dt = 0): void {
+  private syncMesh(): void {
     this.group.position.set(this.pos.x, this.pos.y + CONFIG.player.capsuleHeight / 2, this.pos.z);
 
-    // procedural body animation (see player-anim.ts)
-    const r = this.preview ?? this.anim.update(dt, this.buildAnimInput());
-    applyResolved(this.body, r);
+    // Procedural animation rig: the rendered player remains the same plain capsule.
+    // Motion is communicated through the capsule's orientation, pivot offset and travel.
+    this.body.rotation.set(0, 0, 0);
+    this.body.position.set(0, 0, 0);
+    const smooth = (a: number, b: number, x: number) => {
+      const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
 
-    // emissive flash (hurt, charge heat, counter ready); resting look is the plain white capsule
-    if (r.glow > 0.01) {
-      this.bodyMat.emissive.setHex(r.glowHex);
-      this.bodyMat.emissiveIntensity = 0.08 + r.glow * 0.85;
-    } else {
-      this.bodyMat.emissive.setHex(0xffffff);
-      this.bodyMat.emissiveIntensity = 0.08;
+    if (this.dodgePhase !== 'none') {
+      const D = CONFIG.player.dodge;
+      const elapsed = this.dodgeElapsed();
+      const total = D.startup + D.active + D.recovery;
+      const t = THREE.MathUtils.clamp(elapsed / total, 0, 1);
+      const activeIn = smooth(D.startup / total * 0.45, (D.startup + D.active * 0.35) / total, t);
+      const activeOut = 1 - smooth((D.startup + D.active * 0.65) / total, (D.startup + D.active + D.recovery * 0.55) / total, t);
+      const pulse = Math.max(0, Math.min(activeIn, activeOut));
+      const fwd = new THREE.Vector3(Math.sin(this.group.rotation.y), 0, Math.cos(this.group.rotation.y));
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      const forwardness = this.dodgeDir.dot(fwd);
+      const sideness = this.dodgeDir.dot(right);
+      const isForwardRoll = Math.abs(forwardness) > Math.abs(sideness);
+      if (isForwardRoll) {
+        // A compact shoulder-led somersault; no change to the capsule geometry or scale.
+        const sign = forwardness >= 0 ? 1 : -1;
+        this.body.rotation.x = sign * (0.28 + pulse * Math.PI * 1.65);
+        this.body.rotation.z = sideness * 0.18;
+        this.body.position.y = -0.2 * pulse - 0.08 * Math.sin(Math.PI * t);
+      } else {
+        // Lateral dodge reads as a low, fast slide with a strong directional bank.
+        this.body.rotation.x = -0.48 * pulse;
+        this.body.rotation.z = -Math.sign(sideness || 1) * (0.18 + pulse * 0.5);
+        this.body.position.y = -0.3 * pulse;
+      }
+    }
+
+    // Distinct silhouettes for weapon families, while the player stays a featureless capsule.
+    const phaseT = this.attackPhaseT;
+    const phaseDuration = this.attackPhase === 'windup' ? step.windup
+      : this.attackPhase === 'active' ? step.active
+      : this.attackPhase === 'recovery' ? step.recovery : 1;
+    const p = THREE.MathUtils.clamp(phaseT / Math.max(phaseDuration, 0.001), 0, 1);
+    const swing = Math.sin(p * Math.PI);
+    const weapon = this.weaponClass.id;
+    if (this.attackPhase === 'charge') {
+      const lv = this.weaponClass.charge!.levels;
+      const f = Math.min(1, this.chargeT / lv[lv.length - 1].time);
+      this.body.rotation.x = 0.35 + 0.3 * f;
+      this.body.rotation.z = -0.12;
+      this.body.position.y = -0.16 - 0.12 * f;
+    } else if (this.attackPhase === 'approach') {
+      this.body.rotation.x = -0.5;
+      this.body.position.y = -0.08;
+    } else if (this.attackPhase === 'windup') {
+      const anticipation = 1 - smooth(0.55, 1, p);
+      if (weapon === 'greatsword') {
+        this.body.rotation.x = 0.38 * anticipation;
+        this.body.rotation.z = -0.18 * anticipation;
+        this.body.position.y = -0.12;
+      } else if (weapon === 'dagger' || weapon === 'dual_blades') {
+        this.body.rotation.x = -0.12 * anticipation;
+        this.body.rotation.z = (this.comboStep % 2 ? 1 : -1) * 0.22 * anticipation;
+      } else if (weapon === 'hammer') {
+        this.body.rotation.x = 0.48 * anticipation;
+        this.body.position.y = -0.18;
+      } else {
+        this.body.rotation.x = 0.2 * anticipation;
+        this.body.rotation.z = -0.12 * anticipation;
+      }
+    } else if (this.attackPhase === 'active') {
+      const strike = Math.sin(p * Math.PI);
+      if (weapon === 'greatsword' || weapon === 'hammer') {
+        this.body.rotation.x = -0.72 * strike;
+        this.body.rotation.z = 0.2 * (this.comboStep % 2 ? -1 : 1) * strike;
+        this.body.position.y = -0.1;
+      } else if (weapon === 'dagger' || weapon === 'dual_blades') {
+        this.body.rotation.x = -0.28 * strike;
+        this.body.rotation.z = (this.comboStep % 2 ? -1 : 1) * 0.52 * strike;
+      } else if (weapon === 'spear' || weapon === 'lance') {
+        this.body.rotation.x = -0.58 * strike;
+        this.body.rotation.z = 0.08 * strike;
+      } else {
+        this.body.rotation.x = -0.52 * strike;
+        this.body.rotation.z = (this.comboStep % 2 ? -1 : 1) * 0.3 * strike;
+      }
+    } else if (this.attackPhase === 'recovery') {
+      const recover = 1 - smooth(0, 1, p);
+      this.body.rotation.x = 0.28 * recover;
+      this.body.rotation.z = (weapon === 'dagger' ? 0.12 : 0.06) * recover;
+      this.body.position.y = -0.04 * recover;
     }
 
     // charge ring: grows and heats up with the charge level
@@ -569,34 +540,12 @@ export class Player {
     }
   }
 
-  /** Dev panel: show an exact authored pose (null = back to live animation). */
-  setPreview(r: Resolved | null): void {
-    this.preview = r;
-    if (r) this.syncMesh(0);
-  }
-
-  /** Victory pose once the enemy is down. */
-  setVictory(on: boolean): void {
-    if (on && !this.victory) this.victoryT = 0;
-    this.victory = on;
-  }
-
-  /** Flinch away from a damage source at world (x, z). */
-  hurt(fromX: number, fromZ: number): void {
-    let dx = this.pos.x - fromX;
-    let dz = this.pos.z - fromZ;
-    const m = Math.hypot(dx, dz) || 1;
-    dx /= m;
-    dz /= m;
-    const ry = this.group.rotation.y;
-    const fx = Math.sin(ry);
-    const fz = Math.cos(ry);
-    this.anim.hurt(dx * -fz + dz * fx, dx * fx + dz * fz);
-  }
-
-  /** Our swing connected (recoil, pairs with hitstop). */
-  hitConnected(strength = 1): void {
-    this.anim.impact(strength);
+  private dodgeElapsed(): number {
+    const D = CONFIG.player.dodge;
+    if (this.dodgePhase === 'startup') return this.dodgePhaseT;
+    if (this.dodgePhase === 'active') return D.startup + this.dodgePhaseT;
+    if (this.dodgePhase === 'recovery') return D.startup + D.active + this.dodgePhaseT;
+    return 0;
   }
 
   // ---------------- combat API ----------------
@@ -609,7 +558,6 @@ export class Player {
     this.hp = Math.max(0, this.hp - dmg);
     if (this.hp <= 0) {
       this.dead = true;
-      this.deadT = 0;
       this.dodgePhase = 'none';
       this.attackPhase = 'none';
       this.invulnerable = false;
@@ -647,12 +595,6 @@ export class Player {
     this.cancelAttack();
     this.invulnerable = false;
     this.counterGlow = 0;
-    this.deadT = 0;
-    this.victory = false;
-    this.victoryT = 0;
-    this.releaseLevel = -1;
-    this.preview = null;
-    this.anim.reset();
     this.group.rotation.set(0, 0, 0);
     this.pos.set(x, 0, z);
     this.syncMesh();
