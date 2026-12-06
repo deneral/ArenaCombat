@@ -98,6 +98,22 @@ export const CONFIG = {
     },
   },
 
+  /**
+   * Procedural player animation (see player-anim.ts). The capsule never changes shape in the mesh
+   * sense: motion is conveyed with lean, squash & stretch, tumble, whirl and spring overshoot.
+   */
+  anim: {
+    intensity: 1, // global exaggeration of every pose (0 = rigid capsule, 2 = cartoony)
+    idle: 1, // breathing / weight-shift amount
+    hurt: 1, // flinch strength when hit
+    rollSquash: 0.64, // body height multiplier while tumbling (smaller = tighter ball)
+    rollSpins: 1, // full tumbles per roll
+    slideLean: 0.95, // backward lean of the slide (rad)
+    dodgeStyle: 'auto' as 'auto' | 'roll' | 'slide', // auto: forward / sideways = roll, backward = slide
+    follow: 26, // pose smoothing (higher = snappier, lower = floatier)
+    dust: true, // dust puffs when rolling / sliding / dashing
+  },
+
   enemy: {
     radius: 0.62, // default only — each monster def sets its own
     capsuleHeight: 2.1,

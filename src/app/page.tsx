@@ -29,7 +29,7 @@ export default function Home() {
       <div
         ref={mountRef}
         aria-label="Arena Combat Prototype — third-person combat sandbox"
-        style={{ position: 'fixed', inset: 0, overflow: 'hidden', background: '#11131a', touchAction: 'none' }}
+        style={{ position: 'fixed', inset: 0, overflow: 'hidden', background: '#0a0c11', touchAction: 'none' }}
       />
     </main>
   );

@@ -3,6 +3,7 @@
  * telegraph indicators and hit flashes. All procedural — no assets.
  */
 import * as THREE from 'three';
+import { CONFIG } from './config';
 
 interface FxItem {
   mesh: THREE.Object3D;
@@ -16,6 +17,7 @@ interface FxItem {
   fadeCurve?: (t: number) => number;
   mat?: THREE.Material & { opacity: number };
   groundLock?: boolean;
+  baseScale?: THREE.Vector3; // non-uniform base scale (the animated scale is multiplied onto it)
   ownsGeo?: boolean; // true when the geometry was created for this item only
 }
 
@@ -27,7 +29,9 @@ export class Effects {
   private sparkGeo = new THREE.SphereGeometry(0.05, 6, 6);
   private sparkMatWhite = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 1 });
   private sparkMatRed = new THREE.MeshBasicMaterial({ color: 0xff4a3d, transparent: true, opacity: 1 });
-  private ghostGeo = new THREE.CapsuleGeometry(0.42, 0.95, 6, 12);
+  private ghostGeo = new THREE.CapsuleGeometry(CONFIG.player.radius, CONFIG.player.capsuleHeight - 2 * CONFIG.player.radius, 6, 12);
+  private puffGeo = new THREE.SphereGeometry(0.16, 8, 8);
+  private puffMat = new THREE.MeshBasicMaterial({ color: 0xc9c6c0, transparent: true, opacity: 0.4, depthWrite: false });
   private ghostMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false });
 
   constructor(scene: THREE.Scene) {
@@ -52,14 +56,28 @@ export class Effects {
     }
   }
 
-  /** Dodge afterimage: fading capsule ghost. */
-  afterimage(pos: THREE.Vector3, rotY: number, lean: THREE.Euler): void {
+  /** Dodge afterimage: a fading ghost of the animated body (keeps its tumble / squash). */
+  afterimage(group: THREE.Object3D, body: THREE.Object3D): void {
     const mesh = new THREE.Mesh(this.ghostGeo, this.ghostMat.clone());
-    mesh.position.copy(pos);
-    mesh.rotation.y = rotY;
-    mesh.rotation.x = lean.x;
-    mesh.rotation.z = lean.z;
-    this.push(mesh, 0.22, { scaleStart: 1, scaleEnd: 0.9, fadeCurve: (t) => 0.32 * (1 - t), ownsGeo: false });
+    mesh.position.set(group.position.x + body.position.x, group.position.y + body.position.y, group.position.z + body.position.z);
+    mesh.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, group.rotation.y).multiply(body.quaternion);
+    this.push(mesh, 0.22, { scaleStart: 1, scaleEnd: 0.9, fadeCurve: (t) => 0.32 * (1 - t), ownsGeo: false, baseScale: body.scale.clone() });
+  }
+
+  /** Dust puffs kicked up at the player's feet; they drift against the travel direction. */
+  dust(pos: THREE.Vector3, dirX: number, dirZ: number, count = 2): void {
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(this.puffGeo, this.puffMat.clone());
+      mesh.position.set(pos.x + (Math.random() - 0.5) * 0.4, 0.1 + Math.random() * 0.1, pos.z + (Math.random() - 0.5) * 0.4);
+      const sp = 0.8 + Math.random() * 1.2;
+      this.push(mesh, 0.38 + Math.random() * 0.2, {
+        vel: new THREE.Vector3(-dirX * sp + (Math.random() - 0.5) * 0.8, 0.5 + Math.random() * 0.5, -dirZ * sp + (Math.random() - 0.5) * 0.8),
+        scaleStart: 0.5,
+        scaleEnd: 1.6 + Math.random() * 0.8,
+        fadeCurve: (t) => 0.4 * (1 - t),
+        ownsGeo: false,
+      });
+    }
   }
 
   /** Player slash crescent in front of the player. */
@@ -151,6 +169,7 @@ export class Effects {
       fadeCurve: opts.fadeCurve ?? ((t: number) => 1 - t),
       mat: (mesh as THREE.Mesh).material as THREE.Material & { opacity: number },
       spin: opts.spin,
+      baseScale: opts.baseScale,
       ownsGeo: opts.ownsGeo ?? true,
     });
   }
@@ -200,7 +219,8 @@ export class Effects {
         it.mesh.rotation.z += it.spin.z * dt;
       }
       const s = it.scaleStart! + (it.scaleEnd! - it.scaleStart!) * t;
-      it.mesh.scale.setScalar(s);
+      if (it.baseScale) it.mesh.scale.copy(it.baseScale).multiplyScalar(s);
+      else it.mesh.scale.setScalar(s);
       if (it.mat) it.mat.opacity = Math.max(it.fadeCurve ? it.fadeCurve(t) : 1 - t, 0);
     }
   }

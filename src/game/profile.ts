@@ -2,7 +2,7 @@
  * Player profile: monster parts, owned gear, equipped gear, victories.
  * Persisted to localStorage (guarded — private mode / SSR safe).
  */
-import { GEAR, NEUTRAL_MODS, PARTS, RARITIES, SKILLS, SKILL_ORDER, SLOTS, dropPool, enemyById, gearById, type AilmentType, type ElementType, type GearDef, type PartId, type Rarity, type SkillId, type SkillMods, type SlotId, type WeaponType } from './data';
+import { GEAR, NEUTRAL_MODS, PARTS, PART_ORDER, RARITIES, SKILLS, SKILL_ORDER, SLOTS, dropPool, enemyById, gearById, type AilmentType, type ElementType, type GearDef, type PartId, type Rarity, type SkillId, type SkillMods, type SlotId, type WeaponType } from './data';
 
 const KEY = 'arena-combat-profile-v2';
 const STARTER_WEAPON = 'iron_blade';
@@ -70,6 +70,25 @@ export class Profile {
     } catch {
       /* ignore */
     }
+  }
+
+  // ---------- dev cheats
+  unlockAll(): void {
+    for (const g of GEAR) this.owned.add(g.id);
+    this.save();
+  }
+
+  giveAll(n: number): void {
+    for (const id of PART_ORDER) this.parts[id] = this.partCount(id) + n;
+    this.save();
+  }
+
+  reset(): void {
+    this.parts = {};
+    this.owned = new Set<string>([STARTER_WEAPON]);
+    this.equipped = { weapon: STARTER_WEAPON };
+    this.wins = {};
+    this.save();
   }
 
   // ---------- parts
