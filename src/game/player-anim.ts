@@ -9,7 +9,8 @@
  *   air    – hop height; the body is otherwise always grounded so leaning never sinks into the floor
  *   shake  – high-frequency tremble (charging, impacts)
  *   glow   – emissive flash (hurt, counter-ready, charge heat)
- * plus a spring layer (flinch / recoil / pulses) that overshoots and settles on top.
+ * plus weapon hands (position / orientation of the sword, daggers or great sword in the body frame)
+ * and a spring layer (flinch / recoil / pulses) that overshoots and settles on top.
  *
  * Pipeline per frame:  AnimInput (game state) -> computeTarget() authored Pose
  *   -> PlayerAnimator smoothing + springs -> resolvePose() -> numbers the Player applies to the mesh.
@@ -18,6 +19,7 @@
  */
 import { CONFIG } from './config';
 import { WEAPON_CLASSES, type WeaponType } from './data';
+import { WEAPON_TIP, type WeaponXf } from './weapons';
 
 // ------------------------------------------------------------------ types
 
@@ -37,11 +39,15 @@ export interface Pose {
   glow: number; // emissive flash 0..1
   glowHex: number;
   rate: number; // smoothing multiplier (>1 = snappier)
+  // weapon hands in the BODY frame (+Z forward, right = -X). a = main hand, b = off hand (daggers only)
+  ax: number; ay: number; az: number; arx: number; ary: number; arz: number; aSpin: number;
+  bx: number; by: number; bz: number; brx: number; bry: number; brz: number; bSpin: number; bvis: number;
 }
 
 export const REST: Readonly<Pose> = {
   leanF: 0, leanR: 0, whirlAmp: 0, whirlAng: 0, tumble: 0, tumbleR: 0, tumbleF: 1, ball: 0,
   sy: 1, widen: 1, air: 0, shake: 0, glow: 0, glowHex: 0xffffff, rate: 1,
+  ax: 0, ay: 0, az: 0, arx: 0, ary: 0, arz: 0, aSpin: 0, bx: 0, by: 0, bz: 0, brx: 0, bry: 0, brz: 0, bSpin: 0, bvis: 0,
 };
 
 export interface Resolved {
@@ -57,6 +63,9 @@ export interface Resolved {
   sz: number;
   glow: number;
   glowHex: number;
+  /** Weapon hands, ready for placeWeapon(). */
+  wa: WeaponXf;
+  wb: WeaponXf;
 }
 
 export type DodgeStyle = 'roll' | 'slide';
@@ -64,6 +73,8 @@ export type AnimDodgePhase = 'startup' | 'active' | 'recovery';
 export type AnimAttackPhase = 'approach' | 'charge' | 'windup' | 'active' | 'recovery';
 
 export interface AnimInput {
+  /** Equipped weapon class (drives the hand poses). */
+  weapon: WeaponType;
   dead: boolean;
   deadT: number;
   victory: boolean;
@@ -94,7 +105,7 @@ export interface AnimInput {
 }
 
 export const IDLE_INPUT: AnimInput = {
-  dead: false, deadT: 0, victory: false, victoryT: 0, counterReady: false, dodge: null, attack: null,
+  weapon: 'sword', dead: false, deadT: 0, victory: false, victoryT: 0, counterReady: false, dodge: null, attack: null,
 };
 
 // ------------------------------------------------------------------ math helpers
@@ -123,7 +134,8 @@ function P(o: Partial<Pose>): Pose {
   return { ...REST, ...o };
 }
 
-const NUM_KEYS = ['leanF', 'leanR', 'whirlAmp', 'whirlAng', 'tumble', 'tumbleR', 'tumbleF', 'ball', 'sy', 'widen', 'air', 'shake', 'glow', 'rate'] as const;
+const NUM_KEYS = ['leanF', 'leanR', 'whirlAmp', 'whirlAng', 'tumble', 'tumbleR', 'tumbleF', 'ball', 'sy', 'widen', 'air', 'shake', 'glow', 'rate',
+  'ax', 'ay', 'az', 'arx', 'ary', 'arz', 'aSpin', 'bx', 'by', 'bz', 'brx', 'bry', 'brz', 'bSpin', 'bvis'] as const;
 
 export function mixPose(a: Pose, b: Pose, k: number): Pose {
   const out = { ...a };
@@ -363,6 +375,166 @@ function victoryPose(t: number): Pose {
   return P({ air: 0.34 * decay * arc, sy: 1 + 0.12 * arc - 0.14 * crouch * (1 - arc), widen: 1 - 0.04 * arc + 0.05 * crouch, leanF: -0.06 * arc });
 }
 
+
+// ---- weapon hands
+
+const TAU_ = Math.PI * 2;
+const WKEYS = ['ax', 'ay', 'az', 'arx', 'ary', 'arz', 'aSpin', 'bx', 'by', 'bz', 'brx', 'bry', 'brz', 'bSpin', 'bvis'] as const;
+
+interface Hand { x?: number; y?: number; z?: number; rx?: number; ry?: number; rz?: number; spin?: number }
+
+/** A weapon-only pose (every non-weapon channel stays at rest, so mixPose / track work on it). */
+function H(a: Hand, b?: Hand): Pose {
+  return P({
+    ax: a.x ?? 0, ay: a.y ?? 0, az: a.z ?? 0, arx: a.rx ?? 0, ary: a.ry ?? 0, arz: a.rz ?? 0, aSpin: a.spin ?? 0,
+    ...(b ? { bx: b.x ?? 0, by: b.y ?? 0, bz: b.z ?? 0, brx: b.rx ?? 0, bry: b.ry ?? 0, brz: b.rz ?? 0, bSpin: b.spin ?? 0, bvis: 1 } : {}),
+  });
+}
+
+/** A hand circling the body at yaw (0 = in front, + = toward the left), radius R, height y. The blade follows. */
+const orbit = (yaw: number, R: number, y: number, z0 = 0): Hand => ({ x: Math.sin(yaw) * R, y, z: z0 + Math.cos(yaw) * R, ry: yaw });
+
+// NOTE: hand rotations are relative to the LEANING body (weapon quaternion = body quaternion * hand), so poses with a
+// big body lean (great sword rear-up / slam) author a smaller rx than the blade angle they want to see.
+// sword rx: 0 = blade straight up, PI/2 = blade forward, negative = leaning back. ry swings the blade around the body.
+const SW = {
+  ready: H({ x: -0.72, y: 0.1, z: 0.22, rx: 0.9, rz: -0.18 }),
+  tuck: H({ x: -0.3, y: -0.05, z: 0.22, rx: 0.25 }),
+  dash: H({ x: -0.5, y: 0.1, z: -0.1, rx: -0.6, rz: -0.1 }),
+  counter: H({ ...orbit(-1.2, 0.55, 0.1), rx: 1.4 }),
+  victory: H({ x: -0.4, y: 0.7, z: 0.1, rx: 0.15, rz: 0.15 }),
+  death: H({ x: -0.6, y: -0.3, z: 0.35, rx: 1.5 }),
+  wind: H({ ...orbit(-1.35, 0.55, 0.15, -0.05), rx: 1.45 }),
+  mid: H({ ...orbit(0, 0.6, 0.1), rx: 1.5 }),
+  end: H({ ...orbit(1.25, 0.6, 0.05), rx: 1.5 }),
+};
+
+const DG = {
+  ready: H({ x: -0.62, y: 0.05, z: 0.28, rx: 1.2, rz: -0.3 }, { x: 0.62, y: 0.05, z: 0.28, rx: 1.2, rz: 0.3 }),
+  tuck: H({ x: -0.28, y: -0.05, z: 0.18, rx: 0.3 }, { x: 0.28, y: -0.05, z: 0.18, rx: 0.3 }),
+  dash: H({ x: -0.4, y: 0, z: -0.1, rx: -0.9 }, { x: 0.4, y: 0, z: -0.1, rx: -0.9 }),
+  counter: H({ ...orbit(-1.0, 0.45, 0.05, -0.05), rx: 1.4 }, { x: 0.4, y: 0.05, z: 0.4, rx: 1.3, rz: 0.3 }),
+  victory: H({ x: -0.25, y: 0.65, z: 0.1, rx: 0.1, rz: 0.3 }, { x: 0.25, y: 0.65, z: 0.1, rx: 0.1, rz: -0.3 }),
+  death: H({ x: -0.55, y: -0.3, z: 0.3, rx: 1.5 }, { x: 0.55, y: -0.3, z: 0.3, rx: 1.5 }),
+  guardL: { x: 0.4, y: 0.05, z: 0.45, rx: 1.3, rz: 0.3, ry: -0.2 } as Hand,
+  guardR: { x: -0.4, y: 0.05, z: 0.45, rx: 1.3, rz: -0.3, ry: 0.2 } as Hand,
+};
+
+const GS = {
+  ready: H({ x: -0.55, y: 0.1, z: 0.08, rx: -0.4, rz: 0.4 }),
+  tuck: H({ x: -0.2, y: 0.25, z: -0.1, rx: -0.4, rz: 0.5 }),
+  dash: H({ x: -0.4, y: -0.1, z: -0.2, rx: -1.6, rz: 0.3 }),
+  counter: H({ x: -0.25, y: 0.55, z: -0.1, rx: -0.8, rz: 0.2 }),
+  victory: H({ x: -0.35, y: 0.7, z: 0, rx: -0.1, rz: 0.2 }),
+  death: H({ x: -0.6, y: -0.3, z: 0.3, rx: 1.5 }),
+  charge: H({ x: -0.4, y: 0, z: -0.35, rx: -0.85, rz: 0.35 }),
+  up: H({ x: -0.3, y: 0.8, z: -0.1, rx: -0.35, rz: 0.2 }),
+  slam: H({ x: -0.5, y: 0.18, z: 0.8, rx: 0.6, rz: 0.7 }),
+  upHi: H({ x: -0.3, y: 0.95, z: -0.15, rx: -0.25, rz: 0.15 }),
+  slamHi: H({ x: -0.5, y: 0.2, z: 0.9, rx: 0.1, rz: 0.7 }),
+  spin: H({ x: -0.55, y: 0.85, z: 0, rx: 0.8, ry: -1.57 }),
+};
+
+type AttackIn = NonNullable<AnimInput['attack']>;
+
+function swordHands(a: AttackIn): Pose {
+  if (a.phase === 'windup') return mixPose(SW.ready, SW.wind, ease.out3(prog(a.t, a.windup)));
+  if (a.phase === 'active') return track([[0, SW.wind], [0.45, SW.mid, ease.out3], [1, SW.end, ease.out2]], prog(a.t, a.active));
+  return mixPose(SW.end, SW.ready, ease.back(prog(a.t, a.recovery)));
+}
+
+function daggerHands(a: AttackIn): Pose {
+  const step = a.step;
+  const D = DG;
+  let coil: Pose;
+  let end: Pose;
+  if (step === 3) {
+    coil = H({ x: -0.3, y: 0, z: -0.15, rx: 1.4, ry: -0.5 }, { x: 0.3, y: 0, z: -0.15, rx: 1.4, ry: 0.5 });
+    const spin = H({ x: -0.55, y: 0.05, z: 0, rx: 1.5, ry: -1.57 }, { x: 0.55, y: 0.05, z: 0, rx: 1.5, ry: 1.57 });
+    if (a.phase === 'windup') return mixPose(D.ready, coil, ease.out3(prog(a.t, a.windup)));
+    if (a.phase === 'active') {
+      const p = prog(a.t, a.active);
+      const base = mixPose(coil, spin, ease.out2(clamp01(p * 3)));
+      return { ...base, aSpin: TAU_ * ease.io(p), bSpin: TAU_ * ease.io(p) };
+    }
+    const base = mixPose(spin, D.ready, ease.back(prog(a.t, a.recovery)));
+    return { ...base, aSpin: TAU_, bSpin: TAU_ };
+  }
+  if (step === 2) {
+    coil = H({ x: -0.35, y: 0.05, z: -0.05, rx: 1.4 }, { x: 0.35, y: 0.05, z: -0.05, rx: 1.4 });
+    end = H({ x: -0.2, y: 0.05, z: 0.85, rx: 1.5 }, { x: 0.2, y: 0.05, z: 0.85, rx: 1.5 });
+  } else if (step === 1) {
+    coil = H(D.guardR, { ...orbit(1.1, 0.45, 0.1), rx: 1.4 });
+    end = H(D.guardR, { ...orbit(-0.9, 0.45, 0.05), rx: 1.4 });
+  } else {
+    coil = H({ ...orbit(-1.1, 0.45, 0.1), rx: 1.4 }, D.guardL);
+    end = H({ ...orbit(0.9, 0.45, 0.05), rx: 1.4 }, D.guardL);
+  }
+  if (a.phase === 'windup') return mixPose(D.ready, coil, ease.out3(prog(a.t, a.windup)));
+  if (a.phase === 'active') return mixPose(coil, end, ease.out2(prog(a.t, a.active)));
+  return mixPose(end, D.ready, ease.out3(prog(a.t, a.recovery)));
+}
+
+function greatswordHands(a: AttackIn): Pose {
+  const lvl = a.charged ? a.chargeLevel : -1;
+  const up = lvl >= 0 ? GS.upHi : GS.up;
+  const slam = lvl >= 0 ? GS.slamHi : GS.slam;
+  if (a.phase === 'charge') return mixPose(GS.ready, GS.charge, ease.out2(clamp01(a.charge * 3)));
+  if (a.phase === 'windup') {
+    const p = prog(a.t, a.windup);
+    return a.charged ? mixPose(GS.charge, up, ease.out3(p)) : mixPose(GS.ready, up, ease.io(p));
+  }
+  if (a.phase === 'active') {
+    const p = prog(a.t, a.active);
+    if (lvl >= 1) {
+      // max charge: lift the blade level, whirl it twice around the body, then bring it down
+      if (p < 0.25) return mixPose(up, GS.spin, ease.out2(p / 0.25));
+      if (p < 0.75) return { ...GS.spin, aSpin: TAU_ * 2 * ease.io((p - 0.25) / 0.5) };
+      return { ...mixPose(GS.spin, slam, ease.in2((p - 0.75) / 0.25)), aSpin: TAU_ * 2 };
+    }
+    return mixPose(up, slam, ease.in3(p));
+  }
+  const p = prog(a.t, a.recovery);
+  const held = track([[0, slam], [0.32, slam], [1, GS.ready, ease.back]], p);
+  return lvl >= 1 ? { ...held, aSpin: TAU_ * 2 } : held;
+}
+
+/** Weapon held along the tumble axis (body frame: axis = (f, 0, r)), centered on the body. */
+function rollHold(w: WeaponType, r: number, f: number): Pose {
+  const len = Math.hypot(r, f) || 1;
+  const dx = f / len;
+  const dz = r / len;
+  const ry = Math.atan2(dx, dz);
+  const half = WEAPON_TIP[w] / 2;
+  const hand = (side: number): Hand => ({ x: -half * dx - dz * side, y: 0, z: -half * dz + dx * side, rx: Math.PI / 2, ry });
+  return w === 'dagger' ? H(hand(0.14), hand(-0.14)) : H(hand(0));
+}
+
+/** Weapon-hand channels for the current state. */
+function weaponChannels(input: AnimInput, t: number): Pose {
+  const w = input.weapon;
+  const T = w === 'dagger' ? DG : w === 'greatsword' ? GS : SW;
+  if (input.dead) return T.death;
+  if (input.dodge) {
+    const d = input.dodge;
+    // rolling: hold the weapon along the roll axis (a spit through the ball) so it spins in place instead of
+    // sweeping through the floor; sliding: keep it tucked against the body
+    const hold = d.style === 'roll' ? rollHold(w, d.r, d.f) : T.tuck;
+    if (d.phase === 'startup') return mixPose(T.ready, hold, ease.out3(prog(d.t, d.startup)));
+    if (d.phase === 'active') return hold;
+    return mixPose(hold, T.ready, ease.out3(prog(d.t, d.recovery)));
+  }
+  if (input.attack) {
+    const a = input.attack;
+    if (a.phase === 'approach') return T.dash;
+    return a.weapon === 'dagger' ? daggerHands(a) : a.weapon === 'greatsword' ? greatswordHands(a) : swordHands(a);
+  }
+  if (input.victory) return T.victory;
+  if (input.counterReady) return T.counter;
+  const b = Math.sin(t * 5.4 + 0.5);
+  return { ...T.ready, ay: T.ready.ay + 0.014 * b, by: T.ready.by + 0.014 * b, arx: T.ready.arx + 0.03 * Math.sin(t * 2.1) };
+}
+
 /** The authored target pose for the current game state (before smoothing / springs). */
 export function computeTarget(input: AnimInput, t: number): Pose {
   let pose: Pose;
@@ -371,7 +543,10 @@ export function computeTarget(input: AnimInput, t: number): Pose {
   else if (input.attack) pose = attackPose(input.attack);
   else if (input.victory) pose = victoryPose(input.victoryT);
   else pose = idle(t, input.counterReady);
-  return scaleIntensity(pose, CONFIG.anim.intensity);
+  const wc = weaponChannels(input, t);
+  const out: Pose = { ...pose };
+  for (const k of WKEYS) out[k] = wc[k];
+  return scaleIntensity(out, CONFIG.anim.intensity);
 }
 
 /** Global exaggeration: scales how far the pose departs from rest. Angles that must stay exact (tumble) are untouched. */
@@ -421,6 +596,8 @@ export function resolvePose(p: Pose, t: number): Resolved {
     sx, sy, sz: sx,
     glow: clamp01(p.glow),
     glowHex: p.glowHex,
+    wa: { x: p.ax, y: p.ay, z: p.az, rx: p.arx, ry: p.ary, rz: p.arz, spin: p.aSpin, vis: 1 },
+    wb: { x: p.bx, y: p.by, z: p.bz, rx: p.brx, ry: p.bry, rz: p.brz, spin: p.bSpin, vis: p.bvis },
   };
 }
 
@@ -489,7 +666,7 @@ export class PlayerAnimator {
     const k = 1 - Math.exp(-CONFIG.anim.follow * target.rate * dt);
     const c = this.cur;
     for (const key of NUM_KEYS) {
-      if (key === 'tumble' || key === 'whirlAng' || key === 'tumbleR' || key === 'tumbleF' || key === 'rate') c[key] = target[key];
+      if (key === 'tumble' || key === 'whirlAng' || key === 'aSpin' || key === 'bSpin' || key === 'tumbleR' || key === 'tumbleF' || key === 'rate') c[key] = target[key];
       else c[key] = lerp(c[key], target[key], k);
     }
     c.glowHex = target.glowHex;
@@ -526,7 +703,7 @@ export interface AnimClip {
   label: string;
   group: 'Dodge' | 'Sword' | 'Daggers' | 'Great Sword' | 'Body';
   duration: number; // seconds at 1x
-  at: (t: number) => AnimInput; // input at absolute time t (0..duration)
+  at: (t: number, weapon?: WeaponType) => AnimInput; // input at absolute time t (0..duration)
 }
 
 function dodgeClip(id: string, label: string, r: number, f: number, style: DodgeStyle): AnimClip {
@@ -534,14 +711,14 @@ function dodgeClip(id: string, label: string, r: number, f: number, style: Dodge
   return {
     id, label, group: 'Dodge',
     get duration() { return dur(); },
-    at: (t) => {
+    at: (t, w = 'sword') => {
       const D = CONFIG.player.dodge;
       const base = { startup: D.startup, active: D.active, recovery: D.recovery, r, f, style };
       let dodge: NonNullable<AnimInput['dodge']>;
       if (t < D.startup) dodge = { ...base, phase: 'startup', t };
       else if (t < D.startup + D.active) dodge = { ...base, phase: 'active', t: t - D.startup };
       else dodge = { ...base, phase: 'recovery', t: t - D.startup - D.active };
-      return { ...IDLE_INPUT, dodge };
+      return { ...IDLE_INPUT, weapon: w, dodge };
     },
   };
 }
@@ -557,7 +734,7 @@ function attackClip(weapon: WeaponType, step: number, id: string, label: string,
       if (t < s.windup) attack = { ...base, phase: 'windup', t };
       else if (t < s.windup + s.active) attack = { ...base, phase: 'active', t: t - s.windup };
       else attack = { ...base, phase: 'recovery', t: t - s.windup - s.active };
-      return { ...IDLE_INPUT, attack };
+      return { ...IDLE_INPUT, weapon, attack };
     },
   };
 }
@@ -574,7 +751,7 @@ function releaseClip(level: number, id: string, label: string): AnimClip {
       if (t < rel.windup) attack = { ...base, phase: 'windup', t };
       else if (t < rel.windup + rel.active) attack = { ...base, phase: 'active', t: t - rel.windup };
       else attack = { ...base, phase: 'recovery', t: t - rel.windup - rel.active };
-      return { ...IDLE_INPUT, attack };
+      return { ...IDLE_INPUT, weapon: 'greatsword', attack };
     },
   };
 }
@@ -584,6 +761,7 @@ function dashClip(weapon: WeaponType, id: string, label: string, group: AnimClip
     id, label, group, duration: 0.42,
     at: (t) => ({
       ...IDLE_INPUT,
+      weapon,
       attack: { phase: 'approach', t, weapon, step: 0, windup: 0, active: 0, recovery: 0, charge: 0, chargeLevel: -1, charged: false },
     }),
   };
@@ -617,6 +795,7 @@ export const ANIM_CLIPS: AnimClip[] = [
       const level = lv.reduce((acc, l, i) => (t >= l.time ? i : acc), -1);
       return {
         ...IDLE_INPUT,
+        weapon: 'greatsword',
         attack: { phase: 'charge', t, weapon: 'greatsword', step: 0, windup: 0, active: 0, recovery: 0, charge: clamp01(t / lv[lv.length - 1].time), chargeLevel: level, charged: false },
       };
     },
@@ -626,10 +805,10 @@ export const ANIM_CLIPS: AnimClip[] = [
   releaseClip(1, 'gs_release_2', 'Max charge release'),
   dashClip('greatsword', 'gs_dash', 'Dash in', 'Great Sword'),
 
-  { id: 'idle', label: 'Idle (breathing)', group: 'Body', duration: 2.4, at: () => ({ ...IDLE_INPUT }) },
-  { id: 'ready', label: 'Counter ready', group: 'Body', duration: 1.2, at: () => ({ ...IDLE_INPUT, counterReady: true }) },
-  { id: 'death', label: 'Defeated', group: 'Body', duration: 1.4, at: (t) => ({ ...IDLE_INPUT, dead: true, deadT: t }) },
-  { id: 'victory', label: 'Victory hops', group: 'Body', duration: 2.2, at: (t) => ({ ...IDLE_INPUT, victory: true, victoryT: t }) },
+  { id: 'idle', label: 'Idle (breathing)', group: 'Body', duration: 2.4, at: (_t, w = 'sword') => ({ ...IDLE_INPUT, weapon: w }) },
+  { id: 'ready', label: 'Counter ready', group: 'Body', duration: 1.2, at: (_t, w = 'sword') => ({ ...IDLE_INPUT, weapon: w, counterReady: true }) },
+  { id: 'death', label: 'Defeated', group: 'Body', duration: 1.4, at: (t, w = 'sword') => ({ ...IDLE_INPUT, weapon: w, dead: true, deadT: t }) },
+  { id: 'victory', label: 'Victory hops', group: 'Body', duration: 2.2, at: (t, w = 'sword') => ({ ...IDLE_INPUT, weapon: w, victory: true, victoryT: t }) },
 ];
 
 export function clipById(id: string): AnimClip | undefined {

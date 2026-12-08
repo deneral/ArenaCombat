@@ -673,7 +673,7 @@ export class Game {
     if (next) this.round++;
     const L = this.profile.loadout();
     this.player.applyGear(L.mods.hp, L.mods.iframes);
-    this.player.setWeapon(this.devWeapon ?? L.wtype);
+    this.player.setWeapon(this.devWeapon ?? L.wtype, weaponTint(L));
     this.roundState = 'fighting';
     this.restartT = 0;
     this.counterT = 0;
@@ -708,7 +708,7 @@ export class Game {
       weaponOverride: () => this.devWeapon,
       setWeaponOverride: (w) => {
         this.devWeapon = w;
-        this.player.setWeapon(w ?? this.profile.loadout().wtype);
+        this.player.setWeapon(w ?? this.profile.loadout().wtype, weaponTint(this.profile.loadout()));
       },
       devTimeScale: () => this.devTimeScale,
       setDevTimeScale: (v) => { this.devTimeScale = v; },
@@ -822,4 +822,13 @@ export class Game {
 /** True when a DOM event came from a button / panel (HUD, hub, dev) and must not act as game input. */
 function isUi(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[data-ui]') !== null;
+}
+
+const STATUS_TINT = { poison: 0x6be04a, paralysis: 0xffe14a, stagger: 0xffa44a } as const;
+
+/** Blade tint of the equipped weapon: its element color, else its ailment color, else plain steel. */
+function weaponTint(L: { element: { type: 'fire' | 'water' | 'thunder' } | null; status: { type: 'poison' | 'paralysis' | 'stagger' } | null }): number | null {
+  if (L.element) return ELEMENTS[L.element.type].hex;
+  if (L.status) return STATUS_TINT[L.status.type];
+  return null;
 }

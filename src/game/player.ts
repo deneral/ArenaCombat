@@ -11,6 +11,7 @@ import { dodgeDirFromKey, dodgeDirFromScreen, dodgeSpeedAt } from './combat-math
 import { WEAPON_CLASSES, type WeaponClass, type WeaponStep, type WeaponType } from './data';
 import type { Effects } from './effects';
 import type { CameraController } from './camera-controller';
+import { buildWeaponRig, placeWeapon, type WeaponRig } from './weapons';
 import { PlayerAnimator, dodgeStyleFor, type AnimInput, type DodgeStyle, type Resolved } from './player-anim';
 
 /**
@@ -111,6 +112,8 @@ export class Player {
   private victoryT = 0;
   private dustT = 0;
   private preview: Resolved | null = null;
+  private rig: WeaponRig | null = null;
+  private weaponTint: number | null = null;
 
   constructor(scene: THREE.Scene, private fx: Effects, private camCtl: CameraController, private events: PlayerEvents) {
     // pure white capsule, no features, no equipment
@@ -145,6 +148,7 @@ export class Player {
 
     this.group.add(this.body);
     scene.add(this.group);
+    this.setWeapon('sword', null);
   }
 
   private counterMat: THREE.MeshBasicMaterial;
@@ -153,9 +157,21 @@ export class Player {
 
   // ---------------- input (called by Game) ----------------
 
-  setWeapon(t: WeaponType): void {
+  /** The 3D weapon currently held (tests / debugging). */
+  get weaponRig(): WeaponRig | null {
+    return this.rig;
+  }
+
+  /** Equip a weapon class. `tint` colors the blade (element / ailment color) or null for plain steel. */
+  setWeapon(t: WeaponType, tint: number | null = this.weaponTint): void {
     this.weaponClass = WEAPON_CLASSES[t];
     this.curStep = this.weaponClass.steps[0];
+    if (!this.rig || this.rig.type !== t || tint !== this.weaponTint) {
+      this.rig?.dispose();
+      this.weaponTint = tint;
+      this.rig = buildWeaponRig(t, tint);
+      this.group.add(this.rig.group);
+    }
     this.comboStep = 0;
     this.comboT = 0;
     this.cancelAttack();
@@ -497,6 +513,7 @@ export class Player {
   private buildAnimInput(): AnimInput {
     const D = CONFIG.player.dodge;
     const input: AnimInput = {
+      weapon: this.weaponClass.id,
       dead: this.dead,
       deadT: this.deadT,
       victory: this.victory,
@@ -542,6 +559,7 @@ export class Player {
     // procedural body animation (see player-anim.ts)
     const r = this.preview ?? this.anim.update(dt, this.buildAnimInput());
     applyResolved(this.body, r);
+    if (this.rig) placeWeapon(this.rig, r, this.body.quaternion, r.wa, r.wb);
 
     // emissive flash (hurt, charge heat, counter ready); resting look is the plain white capsule
     if (r.glow > 0.01) {

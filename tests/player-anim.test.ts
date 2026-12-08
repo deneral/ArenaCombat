@@ -9,6 +9,8 @@ import {
   ANIM_CLIPS, IDLE_INPUT, PlayerAnimator, computeTarget, dodgeStyleFor, resolvePose, type AnimClip, type Pose, type Resolved,
 } from '../src/game/player-anim';
 import { applyResolved } from '../src/game/player';
+import { WEAPON_TIP, bladeTip, buildWeaponRig, placeWeapon } from '../src/game/weapons';
+import { WEAPON_CLASSES, type WeaponType } from '../src/game/data';
 
 const H = CONFIG.player.capsuleHeight;
 const R = CONFIG.player.radius;
@@ -236,3 +238,102 @@ describe('animator (smoothing + springs)', () => {
     CONFIG.anim.intensity = 1;
   });
 });
+
+
+describe('weapons', () => {
+  const types: WeaponType[] = ['sword', 'dagger', 'greatsword'];
+
+  /** Place the weapon for a clip sample and return the blade tips (world, relative to the ground). */
+  function tips(clip: AnimClip, t: number, w: WeaponType): THREE.Vector3[] {
+    const input = clip.at(t, w);
+    const res = resolvePose(computeTarget(input, t), t);
+    const body = new THREE.Group();
+    applyResolved(body, res);
+    const rig = buildWeaponRig(input.weapon, 0xff7a3c);
+    placeWeapon(rig, res, body.quaternion, res.wa, res.wb);
+    const out = [bladeTip(rig.main, w)];
+    if (rig.off && rig.off.visible) out.push(bladeTip(rig.off, w));
+    rig.dispose();
+    return out.map((v) => v.clone().setY(v.y + H / 2));
+  }
+
+  test('every clip, every weapon: blade tips stay out of the floor and within reach', () => {
+    for (const w of types) {
+      for (const clip of ANIM_CLIPS) {
+        // attack clips only make sense with their own weapon
+        const own = clip.at(0, w).attack?.weapon;
+        if (own && own !== w) continue;
+        for (let i = 0; i <= 60; i++) {
+          const t = (i / 60) * clip.duration;
+          for (const tip of tips(clip, t, w)) {
+            expect(Number.isFinite(tip.x + tip.y + tip.z)).toBe(true);
+            
+            expect(tip.y).toBeGreaterThan(-0.25); // the great sword may bite the ground when it slams
+            expect(Math.hypot(tip.x, tip.z)).toBeLessThan(WEAPON_TIP[w] + 1.4);
+          }
+        }
+      }
+    }
+  });
+
+  test('weapon channels never pop between frames', () => {
+    const keys = ['ax', 'ay', 'az', 'arx', 'arz', 'bx', 'by', 'bz', 'brx', 'brz'] as const;
+    for (const w of types) {
+      for (const clip of ANIM_CLIPS) {
+        const own = clip.at(0, w).attack?.weapon;
+        if (own && own !== w) continue;
+        const n = Math.max(40, Math.round(clip.duration * 240));
+        let prev = computeTarget(clip.at(0, w), 0);
+        for (let i = 1; i <= n; i++) {
+          const t = (i / n) * clip.duration;
+          const cur = computeTarget(clip.at(t, w), t);
+          for (const k of keys) {
+            const lim = k.endsWith('rx') || k.endsWith('rz') ? 0.6 : 0.3;
+            expect(Math.abs(cur[k] - prev[k]), `${clip.id}/${w}/${k}@${t.toFixed(3)}`).toBeLessThan(lim);
+          }
+          prev = cur;
+        }
+      }
+    }
+  });
+
+  test('whirls end on whole turns so nothing snaps back', () => {
+    for (const id of ['dagger_4', 'gs_release_2']) {
+      const clip = ANIM_CLIPS.find((c) => c.id === id)!;
+      const end = computeTarget(clip.at(clip.duration), clip.duration);
+      expect(end.aSpin % (Math.PI * 2)).toBeCloseTo(0, 5);
+      expect(end.bSpin % (Math.PI * 2)).toBeCloseTo(0, 5);
+    }
+  });
+
+  test('only daggers show an off hand', () => {
+    for (const w of types) {
+      const res = resolvePose(computeTarget(ANIM_CLIPS.find((c) => c.id === 'idle')!.at(0, w), 0), 0);
+      expect(res.wb.vis > 0.5).toBe(w === 'dagger');
+    }
+  });
+
+  test('great sword reaches over the head when winding up and forward-down on the slam', () => {
+    const clip = ANIM_CLIPS.find((c) => c.id === 'gs_swing')!;
+    const wind = tips(clip, 0.42, 'greatsword')[0];
+    const slam = tips(clip, 0.58, 'greatsword')[0];
+    expect(wind.y).toBeGreaterThan(1.8); // raised high
+    expect(slam.z).toBeGreaterThan(1.2); // planted out in front
+    expect(slam.y).toBeLessThan(0.5);
+  });
+
+  test('sword swing sweeps from the right of the body to the left', () => {
+    const clip = ANIM_CLIPS.find((c) => c.id === 'sword_slash')!;
+    const s = WEAPON_CLASSES.sword.steps[0];
+    const start = tips(clip, s.windup, 'sword')[0];
+    const finish = tips(clip, s.windup + s.active, 'sword')[0];
+    // right = -X in the body frame
+    expect(start.x).toBeLessThan(-0.5);
+    expect(finish.x).toBeGreaterThan(0.5);
+  });
+
+  test('building and disposing rigs does not throw', () => {
+    for (const w of types) for (const tint of [null, 0x6be04a]) buildWeaponRig(w, tint).dispose();
+  });
+});
+

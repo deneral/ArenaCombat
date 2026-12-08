@@ -1,34 +1,42 @@
 /**
- * DESIGN SYSTEM — "Ember & Slate".
+ * DESIGN SYSTEM — "Iron & Ember".
  *
  * One source of truth for the look of every DOM surface (HUD, hub, dev panel).
  * Tokens become CSS variables (--ac-*) on :root; UI files must use the variables
  * and the base classes below instead of hard-coded colors and sizes.
  *
  * Principles
- *  1. Dark slate surfaces, one hot accent (ember). Color is meaning, never decoration:
- *     ember = primary action / danger, cyan = perfect dodge / info, amber = warning / charge,
- *     green = success / poison, element + rarity colors come from data.ts.
+ *  1. Dark forge surfaces (warm soot, leather), aged brass for frames and titles, parchment for text,
+ *     one hot accent (ember). Color is meaning, never decoration: ember = primary action / danger,
+ *     cyan = perfect dodge / info, amber = warning / charge, green = success / poison,
+ *     element + rarity colors come from data.ts.
  *  2. Quiet by default. Labels are small caps in muted text; numbers are bright and tabular.
  *     Show only what the player needs right now; details sit behind a tap.
  *  3. Thumb first. Touch targets are at least 44px, primary navigation lives at the bottom on
  *     phones, and every screen respects the safe-area insets.
  *  4. One rhythm. 4px spacing grid, three radii, three type sizes for body text, one label style.
+ *  5. Real art over vector chrome. Icons are PNG glyphs (public/img/icons, game-icons.net, CC BY 3.0) drawn
+ *     through CSS masks so one cream glyph can be tinted by rarity / element. Headings use Cinzel, hub body text
+ *     Crimson Text; HUD and dev panel keep the system sans for legibility at small sizes.
  */
 
 export const PALETTE = {
-  // surfaces (dark to light)
-  bg0: '#0a0c11',
-  bg1: '#10131a',
-  bg2: '#171b25',
-  bg3: '#1f2431',
-  line: 'rgba(255,255,255,0.08)',
-  lineStrong: 'rgba(255,255,255,0.16)',
-  scrim: 'rgba(6,8,12,0.78)',
-  // text
-  tx0: '#eef0f4',
-  tx1: '#a9afbc',
-  tx2: '#6c7383',
+  // surfaces (dark to light): warm soot and leather
+  bg0: '#0c0a08',
+  bg1: '#14100d',
+  bg2: '#1c1612',
+  bg3: '#271f19',
+  line: 'rgba(233,220,184,0.1)',
+  lineStrong: 'rgba(233,220,184,0.22)',
+  scrim: 'rgba(8,6,5,0.8)',
+  // text: parchment
+  tx0: '#f1e6c8',
+  tx1: '#b9ab8b',
+  tx2: '#7d7260',
+  // brass: frames, titles, ornaments
+  brass: '#b8924a',
+  brassHi: '#e3c27e',
+  brassDim: 'rgba(184,146,74,0.3)',
   // accents
   ember: '#ff5a48',
   emberHi: '#ff7a68',
@@ -59,6 +67,8 @@ function variables(): string {
   for (const [k, val] of Object.entries(TYPE)) v.push(`--ac-fs-${k}:${val}px`);
   v.push(`--ac-touch:${TOUCH_MIN}px`);
   v.push(`--ac-font:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif`);
+  v.push(`--ac-display:'Cinzel','Trajan Pro',Georgia,'Times New Roman',serif`);
+  v.push(`--ac-serif:'Crimson Text',Georgia,'Times New Roman',serif`);
   v.push(`--ac-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace`);
   v.push('--ac-safe-t:env(safe-area-inset-top,0px)');
   v.push('--ac-safe-b:env(safe-area-inset-bottom,0px)');
@@ -69,6 +79,7 @@ function variables(): string {
 
 /** Shared building blocks. Surfaces compose these: .ac-btn, .ac-chip, .ac-card, .ac-label, .ac-bar, .ac-icon-btn. */
 const BASE = `
+.ico{display:inline-block;flex:none;width:1em;height:1em;background-color:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}
 .ac-label{font-size:var(--ac-fs-label);letter-spacing:.16em;text-transform:uppercase;font-weight:700;color:var(--ac-tx2)}
 .ac-num{font-variant-numeric:tabular-nums;color:var(--ac-tx0);font-weight:700}
 .ac-card{background:var(--ac-bg2);border:1px solid var(--ac-line);border-radius:var(--ac-r-lg);padding:var(--ac-s4)}

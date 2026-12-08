@@ -1,4 +1,10 @@
 import type { Metadata, Viewport } from "next";
+import "@fontsource/cinzel/latin-700.css";
+import "@fontsource/cinzel/latin-900.css";
+import "@fontsource/crimson-text/latin-400.css";
+import "@fontsource/crimson-text/latin-400-italic.css";
+import "@fontsource/crimson-text/latin-600.css";
+import "@fontsource/crimson-text/latin-700.css";
 import "./globals.css";
 
 export const metadata: Metadata = {

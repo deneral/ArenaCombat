@@ -470,7 +470,7 @@ export class DebugOverlay {
   private applyClip(): void {
     if (!this.clip) return;
     const p = this.host.player();
-    const r = p.anim.evaluate(this.clip.at(Math.min(this.clipT, this.clip.duration)));
+    const r = p.anim.evaluate(this.clip.at(Math.min(this.clipT, this.clip.duration), p.weaponClass.id));
     p.setPreview(r);
     if (this.clipScrub) this.clipScrub.value = String(Math.min(1, this.clipT / this.clip.duration));
     if (this.clipTime) this.clipTime.textContent = `${this.clipT.toFixed(2)}s / ${this.clip.duration.toFixed(2)}s`;

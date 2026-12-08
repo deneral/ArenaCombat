@@ -253,7 +253,7 @@ const CSS = `
 
 .hud-enemy{position:absolute;top:calc(var(--ac-s3) + var(--ac-safe-t));left:50%;transform:translateX(-50%);width:min(520px,calc(100vw - 168px))}
 .hud-erow{display:flex;align-items:center;gap:var(--ac-s2);margin-bottom:6px;min-height:20px}
-.hud-ename{font-size:var(--ac-fs-small);font-weight:800;letter-spacing:.24em;text-shadow:0 1px 6px rgba(0,0,0,.8)}
+.hud-ename{font-family:var(--ac-display);font-size:var(--ac-fs-small);font-weight:700;letter-spacing:.24em;text-shadow:0 1px 6px rgba(0,0,0,.8)}
 .hud-status{display:flex;gap:6px;flex:1}
 .hud-hp{font-size:var(--ac-fs-small);color:var(--ac-tx1);text-shadow:0 1px 4px rgba(0,0,0,.8)}
 .hud-ebar{height:8px;background:rgba(10,12,18,.7);box-shadow:0 0 0 1px var(--ac-line-strong)}
@@ -279,7 +279,7 @@ const CSS = `
 
 .hud-hitlabel{position:absolute;top:58%;left:50%;transform:translate(-50%,-50%) scale(.85);font-size:16px;font-weight:900;letter-spacing:.3em;color:var(--ac-amber);text-shadow:0 0 14px rgba(255,150,30,.8),0 2px 4px rgba(0,0,0,.7);opacity:0;transition:opacity .08s,transform .08s}
 .hud-hitlabel.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
-.hud-perfect{position:absolute;top:36%;left:50%;transform:translate(-50%,-50%) scale(.8);font-size:20px;font-weight:900;letter-spacing:.3em;color:var(--ac-cyan);text-shadow:0 0 16px rgba(54,224,216,.8),0 2px 4px rgba(0,0,0,.6);opacity:0;transition:opacity .09s,transform .09s;white-space:nowrap}
+.hud-perfect{position:absolute;top:36%;left:50%;transform:translate(-50%,-50%) scale(.8);font-family:var(--ac-display);font-size:20px;font-weight:900;letter-spacing:.3em;color:var(--ac-cyan);text-shadow:0 0 16px rgba(54,224,216,.8),0 2px 4px rgba(0,0,0,.6);opacity:0;transition:opacity .09s,transform .09s;white-space:nowrap}
 .hud-perfect.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
 .hud-flash{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(140,240,230,.14),transparent 62%);opacity:0;transition:opacity .1s}
 .hud-flash.on{opacity:1}
@@ -294,7 +294,7 @@ const CSS = `
 
 .hud-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--ac-s3);background:rgba(6,8,12,.5);opacity:0;pointer-events:none;transition:opacity .4s;padding:var(--ac-s5);text-align:center}
 .hud-overlay.on{opacity:1}
-.hud-ov-title{font-size:clamp(24px,6vw,36px);font-weight:900;letter-spacing:.3em;text-indent:.3em;text-shadow:0 0 24px rgba(255,255,255,.3)}
+.hud-ov-title{font-family:var(--ac-display);color:var(--ac-brass-hi);font-size:clamp(24px,6vw,36px);font-weight:900;letter-spacing:.3em;text-indent:.3em;text-shadow:0 0 24px rgba(255,255,255,.3)}
 .hud-ov-sub{font-size:var(--ac-fs-small);letter-spacing:.12em;color:var(--ac-tx1);max-width:min(560px,86vw);line-height:1.6}
 
 @media (max-width:560px){

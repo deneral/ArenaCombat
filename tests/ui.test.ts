@@ -11,7 +11,9 @@ import { DebugOverlay, type DevHost } from '../src/game/debug';
 import { Profile } from '../src/game/profile';
 import { THEME_CSS, PALETTE } from '../src/game/theme';
 import { ANIM_CLIPS } from '../src/game/player-anim';
-import { GEAR } from '../src/game/data';
+import { GEAR, PART_ORDER } from '../src/game/data';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 beforeEach(() => {
   document.head.innerHTML = '';
@@ -121,7 +123,7 @@ describe('dev panel', () => {
     const evaluate = vi.fn(() => ({ oy: 0, leanF: 0, leanR: 0, tumble: 0, axisX: 0, axisZ: 1, sx: 1, sy: 1, sz: 1, glow: 0, glowHex: 0xffffff }));
     const act = vi.fn();
     const host = {
-      player: () => ({ setPreview: preview, anim: { evaluate } }) as never,
+      player: () => ({ setPreview: preview, anim: { evaluate }, weaponClass: { id: 'sword' } }) as never,
       inFight: () => true,
       flag: (f: string) => flags[f],
       setFlag: (f: string, on: boolean) => { flags[f] = on; },
@@ -174,5 +176,44 @@ describe('dev panel', () => {
     }
     dbg.setVisible(false);
     expect(preview).toHaveBeenLastCalledWith(null);
+  });
+});
+
+
+describe('icon assets', () => {
+  test('every icon the hub references exists as a PNG', () => {
+    const profile = new Profile();
+    profile.unlockAll();
+    const mount = document.createElement('div');
+    document.body.appendChild(mount);
+    const hub = new Hub(mount, profile, () => undefined);
+    hub.show({ victory: true, enemyName: 'Fangmaw', drops: [{ part: 'wolf_pelt', amount: 1 }] } as never);
+    const names = new Set<string>();
+    const scan = () => {
+      for (const m of mount.innerHTML.matchAll(/img\/icons\/([a-z0-9_-]+)\.png/g)) names.add(m[1]);
+    };
+    for (const tab of ['fight', 'forge', 'equip', 'inventory']) {
+      click(mount.querySelector(`[data-tab="${tab}"]`));
+      if (tab === 'inventory') click(mount.querySelector('[data-act="parts"]'));
+      if (tab === 'forge') {
+        for (const slot of ['weapon', 'helm', 'shoulders', 'chest', 'legs', 'boots', 'arms', 'trinket']) {
+          click(mount.querySelector(`[data-act="slot"][data-id="${slot}"]`));
+          scan();
+        }
+      }
+      scan();
+    }
+    expect(names.size).toBeGreaterThan(30);
+    for (const n of names) expect(existsSync(join(__dirname, '..', 'public', 'img', 'icons', `${n}.png`)), n).toBe(true);
+    // every material has its own icon
+    for (const p of PART_ORDER) expect(existsSync(join(__dirname, '..', 'public', 'img', 'icons', `part-${p}.png`)), p).toBe(true);
+  });
+
+  test('attribution for the icon license is shown', () => {
+    const mount = document.createElement('div');
+    document.body.appendChild(mount);
+    new Hub(mount, new Profile(), () => undefined).show();
+    expect(mount.textContent).toContain('game-icons.net');
+    expect(mount.textContent).toContain('CC BY 3.0');
   });
 });
