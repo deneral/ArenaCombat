@@ -51,7 +51,7 @@ function run(p: Player, secs: number, m: ReturnType<typeof wolfBody>, each?: () 
 }
 
 describe('player never enters the monster', () => {
-  for (const weapon of ['sword', 'dagger', 'greatsword'] as WeaponType[]) {
+  for (const weapon of ['sword', 'dagger', 'greatsword', 'spear', 'whip', 'bow'] as WeaponType[]) {
     test(`${weapon}: approach dash, lunges and combos keep the capsule outside the body`, () => {
       const m = wolfBody(0, 4);
       const minGap = PR + 0.099;
@@ -71,15 +71,23 @@ describe('player never enters the monster', () => {
     });
   }
 
-  test('attacks stop at striking distance from the nearest surface, not from the center', () => {
+  test('attacks stop at striking distance from the nearest surface, not from the center (ranged weapons never dash)', () => {
     const m = wolfBody(0, 4);
     const p = makePlayer('sword');
     p.teleport(0, -2); // 6m from the center, ~4.5m from the nose
     p.pressAttack();
+    p.releaseAttack();
     run(p, 0.4, m);
     const gap = m.query(p.pos.x, p.pos.z).gap;
     expect(gap).toBeLessThanOrEqual(WEAPON_CLASSES.sword.steps[0].range + 0.05);
     expect(gap).toBeGreaterThanOrEqual(PR + 0.099);
+    const b = makePlayer('bow');
+    b.teleport(0, -9); // far away
+    b.pressAttack();
+    b.releaseAttack();
+    run(p, 0.4, m);
+    expect(b.pos.z).toBe(-9); // the bow never dashes in
+    expect(b.attackPhase).not.toBe('approach');
   });
 });
 
@@ -163,7 +171,7 @@ describe('dagger chain and dodge cancel', () => {
     expect(p.currentHit.step).toBe(0);
   });
 
-  test('sword and great sword cancel only late in their recovery', () => {
+  test('sword & shield and great sword cancel only late in their recovery', () => {
     for (const [w, frac] of [['sword', 0.4], ['greatsword', 0.6]] as [WeaponType, number][]) {
       const p = makePlayer(w);
       p.teleport(0, 1.0);
@@ -179,39 +187,63 @@ describe('dagger chain and dodge cancel', () => {
       expect(p.dodgePhase, `${w} late enough`).not.toBe('none');
     }
   });
+
+  test('dodge-cancel strictness reads per class: daggers and bow free, great sword strictest', () => {
+    const r = (c: WeaponType) => WEAPON_CLASSES[c].dodgeCancel.recovery;
+    expect(r('dagger')).toBe(0);
+    expect(r('bow')).toBe(0);
+    expect(r('whip')).toBeGreaterThan(r('dagger'));
+    expect(r('spear')).toBeGreaterThan(r('whip'));
+    expect(r('sword')).toBeGreaterThan(r('spear'));
+    expect(r('greatsword')).toBeGreaterThan(r('sword'));
+  });
 });
 
 describe('weapon mechanics', () => {
   const m = wolfBody(0, 4, Math.PI);
 
-  test('sword Flow: hits build it, full Flow empowers the next slash, a perfect dodge fills it, getting hit breaks it', () => {
+  test('sword & shield Riposte: hold raises the guard, a perfect block opens the window, the next slash is empowered', () => {
+    const W = WEAPON_CLASSES.sword;
+    const M = W.mechanic as { kind: 'riposte'; perfect: number; riposteMult: number; holdToGuard: number };
     const p = makePlayer('sword');
     p.teleport(0, 1.0);
-    p.hitConnected(); p.hitConnected();
-    expect(p.flow).toBe(2);
-    p.hitConnected();
-    expect(p.flow).toBe(3);
-    expect(p.weaponHud.kind === 'flow' && p.weaponHud.ready).toBe(true);
+    // a quick tap still attacks
     p.pressAttack();
-    expect(p.currentHit.label).toBe('FLOWING STRIKE');
-    expect(p.currentHit.dmgMult).toBeCloseTo(1.5, 5);
-    expect(p.currentHit.range).toBeCloseTo(WEAPON_CLASSES.sword.steps[0].range + 0.5, 5);
-    p.hitConnected(); // the Flowing Strike lands and spends the Flow
-    expect(p.flow).toBe(0);
+    p.releaseAttack();
+    run(p, 0.06, m);
+    expect(p.attackPhase).toBe('windup');
     run(p, 1, m);
-    p.perfectDodged();
-    expect(p.flow).toBe(3);
-    p.interrupt();
-    expect(p.flow).toBe(0);
+    // a hold raises the guard; the perfect-block window drains
+    p.pressAttack();
+    run(p, M.holdToGuard + 0.02, m);
+    expect(p.guarding).toBe(true);
+    expect(p.guardT).toBeGreaterThan(0);
+    expect(p.weaponHud.kind === 'guard' && p.weaponHud.perfect).toBeGreaterThan(0.5);
+    run(p, M.perfect + 0.05, m);
+    expect(p.weaponHud.kind === 'guard' && p.weaponHud.perfect).toBe(0);
+    // dodging drops the shield (and releasing the button keeps it down)
+    p.requestDodge('left');
+    expect(p.guarding).toBe(false);
+    run(p, 0.7, m);
+    p.releaseAttack();
+    run(p, 0.1, m);
+    expect(p.guarding).toBe(false);
+    // a PERFECT BLOCK opens the Riposte window; the next slash is empowered
+    p.perfectBlocked();
+    expect(p.weaponHud.kind === 'guard' && p.weaponHud.riposte).toBeGreaterThan(0);
+    p.pressAttack();
+    p.releaseAttack();
+    expect(p.currentHit.label).toBe('RIPOSTE');
+    expect(p.currentHit.dmgMult).toBeCloseTo(W.steps[0].dmgMult * M.riposteMult, 5);
+    run(p, 2.1, m); // the window drains
+    expect(p.weaponHud.kind === 'guard' && p.weaponHud.riposte).toBe(0);
   });
 
-  test('Flow fades one stack every 4 seconds without hits', () => {
+  test('a hit taken ends the Riposte window and the lash rhythm', () => {
     const p = makePlayer('sword');
-    p.hitConnected(); p.hitConnected(); p.hitConnected();
-    run(p, 4.1, m);
-    expect(p.flow).toBe(2);
-    run(p, 8.1, m);
-    expect(p.flow).toBe(0);
+    p.perfectBlocked();
+    p.interrupt();
+    expect(p.riposteT).toBe(0);
   });
 
   test('great sword Tempering: release right after MAX CHARGE for a bonus, hold on and it is wasted', () => {
@@ -250,6 +282,88 @@ describe('weapon mechanics', () => {
     run(p, 0.35, m);
     h = p.weaponHud;
     expect(h.kind === 'temper' && h.sweet).toBe(0);
+  });
+
+  test('spear Counter-Thrust: while the counter window is open the thrust leaps in with extra reach', () => {
+    const W = WEAPON_CLASSES.spear;
+    const M = W.mechanic as { kind: 'skewer'; lungeBonus: number; rangeBonus: number };
+    const p = makePlayer('spear');
+    p.teleport(0, 1.0);
+    expect(p.weaponHud.kind === 'skewer' && p.weaponHud.ready).toBe(false);
+    p.setCounterGlow(true); // the counter window opened (a perfect dodge)
+    expect(p.weaponHud.kind === 'skewer' && p.weaponHud.ready).toBe(true);
+    p.pressAttack();
+    expect(p.swingSkewer).toBe(true);
+    expect(p.currentHit.label).toBe('COUNTER-THRUST');
+    expect(p.currentHit.range).toBeCloseTo(W.steps[0].range + M.rangeBonus, 5);
+    expect(p.currentHit.dmgMult).toBeCloseTo(W.steps[0].dmgMult, 5); // the x2 lands in Game's counter logic
+    run(p, 1, m);
+    p.setCounterGlow(false);
+    p.pressAttack();
+    expect(p.swingSkewer).toBe(false); // window closed: a plain thrust again
+    expect(p.currentHit.label).toBe('');
+  });
+
+  test('chain whip Snare: every third landed lash trips, misses and hits taken reset the rhythm', () => {
+    const W = WEAPON_CLASSES.whip;
+    const M = W.mechanic as { kind: 'snare'; every: number; root: number };
+    const p = makePlayer('whip');
+    p.teleport(0, 1.0);
+    expect(p.weaponHud.kind === 'snare' && p.weaponHud.count).toBe(0);
+    p.hitConnected();
+    p.hitConnected();
+    expect(p.snareCount).toBe(2); // two lashes in a row: the NEXT one snares
+    p.pressAttack();
+    expect(p.swingSnare).toBe(true);
+    expect(p.currentHit.label).toBe('SNARING LASH');
+    p.hitConnected(); // the snare lands
+    expect(p.snareCount).toBe(0); // and the count restarts
+    p.hitConnected();
+    p.attackMissed(); // a whiff breaks the rhythm
+    expect(p.snareCount).toBe(0);
+    p.hitConnected();
+    expect(p.snareCount).toBe(1);
+    p.interrupt(); // taking a hit breaks it too
+    expect(p.snareCount).toBe(0);
+    expect(M.every).toBe(3);
+    expect(M.root).toBeGreaterThan(0.5);
+  });
+
+  test('longbow: tap = quick shot, hold = draw with two levels; the HUD shows the draw bar', () => {
+    const W = WEAPON_CLASSES.bow;
+    const p = makePlayer('bow');
+    p.teleport(0, -9); // far away: a ranged weapon fires from where it stands
+    p.pressAttack();
+    p.releaseAttack();
+    run(p, 0.05, m);
+    expect(p.attackPhase).toBe('windup');
+    run(p, 1, m);
+    expect(p.currentHit.label).toBe('');
+    expect(p.currentHit.dmgMult).toBeCloseTo(W.steps[0].dmgMult, 5);
+    // hold to DRAWN (the hold ramps the charge: 0.6s held ≙ half the full-draw bar)
+    p.pressAttack();
+    run(p, W.charge!.levels[0].time + 0.05, m);
+    expect(p.attackPhase).toBe('charge');
+    expect(p.weaponHud.kind === 'draw' && p.weaponHud.charge).toBeGreaterThan(0.5);
+    expect(p.weaponHud.kind === 'draw' && p.weaponHud.level).toBe(0);
+    p.releaseAttack();
+    expect(p.currentHit.label).toBe('DRAWN');
+    expect(p.currentHit.dmgMult).toBeCloseTo(W.charge!.levels[0].dmgMult, 5);
+    expect(p.attackReleaseLevel).toBe(0);
+    run(p, 1.2, m);
+    // hold through to FULL DRAW
+    p.pressAttack();
+    run(p, W.charge!.levels[1].time + 0.05, m);
+    expect(p.weaponHud.kind === 'draw' && p.weaponHud.level).toBe(1);
+    p.releaseAttack();
+    expect(p.currentHit.label).toBe('FULL DRAW');
+    expect(p.attackReleaseLevel).toBe(1);
+    // a draw dissolves if you dodge
+    run(p, 1.2, m);
+    p.pressAttack();
+    run(p, 0.4, m);
+    p.requestDodge('left');
+    expect(p.attackPhase).not.toBe('charge');
   });
 });
 
@@ -300,6 +414,27 @@ describe('monsters', () => {
       expect(cycles, `${d.id} gait cycles vs distance`).toBeLessThan(expected * 1.2);
       expect(maxLeg, `${d.id} legs swing`).toBeGreaterThan(0.2);
     }
+  });
+
+  test('the whip\'s Snare roots a monster: no repositioning while tangled, walking resumes after', () => {
+    const makeEnemy = (id: string) => {
+      const scene = new THREE.Scene();
+      const audio = new Proxy({}, { get: () => () => undefined }) as never;
+      const e = new Enemy(scene, new Telegraphs(scene), audio, () => 0);
+      e.configure(ENEMIES.find((d) => d.id === id)!);
+      e.reset(0, 0);
+      return e;
+    };
+    const e = makeEnemy('fangmaw');
+    const player = new THREE.Vector3(0, 0, 11);
+    const dist = (a: THREE.Vector3, b: THREE.Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
+    for (let t = 0; t < 1.2; t += DT) e.update(DT, player); // walk toward the player
+    const before = e.pos.clone();
+    e.tangle(0.9);
+    for (let t = 0; t < 0.6; t += DT) e.update(DT, player);
+    expect(dist(e.pos, before)).toBeLessThan(0.05); // tangled: it cannot circle or close in
+    for (let t = 0; t < 1.4; t += DT) e.update(DT, player); // the snare wears off
+    expect(dist(e.pos, before)).toBeGreaterThan(0.5); // it walks again
   });
 
   test('monsters stand still without skating: no gait while attacking', () => {

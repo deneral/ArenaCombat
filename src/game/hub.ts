@@ -423,7 +423,7 @@ export class Hub {
     };
     let list: string;
     if (this.forgeSlot === 'weapon') {
-      const groups: WeaponType[] = ['sword', 'dagger', 'greatsword'];
+      const groups: WeaponType[] = ['sword', 'dagger', 'greatsword', 'spear', 'whip', 'bow'];
       list = groups.map((wt) => {
         const wc = WEAPON_CLASSES[wt];
         const rows = gearForSlot('weapon').filter((g) => (g.wtype ?? 'sword') === wt).map(row).join('');

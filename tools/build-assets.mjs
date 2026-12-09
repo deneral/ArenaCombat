@@ -19,7 +19,8 @@ export const ICONS = {
   'slot-weapon': 'broadsword', 'slot-helm': 'visored-helm', 'slot-shoulders': 'shoulder-armor', 'slot-chest': 'breastplate',
   'slot-legs': 'leg-armor', 'slot-boots': 'boots', 'slot-arms': 'gauntlet', 'slot-trinket': 'tribal-pendant',
   // weapon classes
-  'weapon-sword': 'broadsword', 'weapon-dagger': 'daggers', 'weapon-greatsword': 'two-handed-sword',
+  'weapon-sword': 'shield-bash', 'weapon-dagger': 'daggers', 'weapon-greatsword': 'two-handed-sword',
+  'weapon-spear': 'barbed-spear', 'weapon-whip': 'whip', 'weapon-bow': 'bow-arrow',
   // elements + ailments
   'el-fire': 'fire', 'el-water': 'water-drop', 'el-thunder': 'lightning-helix',
   'st-poison': 'poison-bottle', 'st-paralysis': 'spider-web', 'st-stagger': 'shield-impact',

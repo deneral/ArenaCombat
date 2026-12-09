@@ -286,7 +286,7 @@ export function enemyById(id: string): EnemyDef {
 
 // ---------------------------------------------------------------- weapon classes
 
-export type WeaponType = 'sword' | 'dagger' | 'greatsword';
+export type WeaponType = 'sword' | 'dagger' | 'greatsword' | 'spear' | 'whip' | 'bow';
 
 export interface WeaponStep {
   windup: number;
@@ -308,12 +308,19 @@ export interface ChargeLevel {
 
 /** Weapon-specific combat mechanic (state lives in Player, HUD widget in Hud). */
 export type WeaponMechanic =
-  /** Sword "Flow": every landed hit builds Flow; at max the next slash is a Flowing Strike. */
-  | { kind: 'flow'; name: string; max: number; decay: number; strikeMult: number; rangeBonus: number; desc: string }
+  /** Sword & Shield "Riposte": hold to guard; a block right after raising the shield is a PERFECT BLOCK that
+   *  deflects the hit and opens a Riposte window empowering the next slash. */
+  | { kind: 'riposte'; name: string; holdToGuard: number; perfect: number; chip: number; riposteWindow: number; riposteMult: number; staggerGain: number; desc: string }
   /** Daggers "Evasion Chain": dodging mid-chain keeps it alive and powers up the following hits. */
   | { kind: 'chain'; name: string; maxStacks: number; perStack: number; grace: number; desc: string }
   /** Great sword "Tempering": release right after reaching max charge for a bonus. */
-  | { kind: 'temper'; name: string; window: number; bonus: number; desc: string };
+  | { kind: 'temper'; name: string; window: number; bonus: number; desc: string }
+  /** Spear "Counter-Thrust": during the counter window the next thrust leaps in and doubles the counter damage. */
+  | { kind: 'skewer'; name: string; mult: number; lungeBonus: number; rangeBonus: number; desc: string }
+  /** Chain whip "Snare": every third consecutive lash that lands trips the monster (stagger buildup + tangled feet). */
+  | { kind: 'snare'; name: string; every: number; buildup: number; root: number; desc: string }
+  /** Longbow "Deadeye": drawn shots that strike from far away are Longshots (+damage and buildup). */
+  | { kind: 'deadeye'; name: string; minDist: number; bonus: number; closeDist: number; closePenalty: number; desc: string };
 
 export interface WeaponClass {
   id: WeaponType;
@@ -323,6 +330,8 @@ export interface WeaponClass {
   comboWindow: number; // seconds after recovery in which the next step continues the combo
   charge?: { holdToCharge: number; levels: ChargeLevel[]; release: WeaponStep };
   mechanic: WeaponMechanic;
+  /** RANGED classes (bow) never dash in: the shot flies from where you stand. */
+  ranged?: boolean;
   /**
    * When a dodge may cancel this weapon's attack: `windup` = also during the wind-up,
    * `recovery` = fraction of the recovery that must pass first (0 = right away, 1 = never). Never during `active`.
@@ -330,21 +339,29 @@ export interface WeaponClass {
   dodgeCancel: { windup: boolean; recovery: number };
 }
 
+/** Classes that hold the attack button for something (charge, guard or draw). */
+export function holdsButton(W: WeaponClass): number | null {
+  if (W.charge) return W.charge.holdToCharge;
+  if (W.mechanic.kind === 'riposte') return W.mechanic.holdToGuard;
+  return null;
+}
+
 /**
  * BALANCE: every class is tuned so its main rotation deals the same damage per second (in units of weapon damage):
- * sword slash + Flow, the full dagger chain, and the great sword's charged swing. See rotationDps() and the balance tests.
+ * the sword slash loop, the full dagger chain, the charged great sword swing, the spear thrust loop, the whip crack
+ * loop and the drawn longbow shot. See rotationDps() and the balance tests.
  * Status buildup uses the same multipliers as damage, so ailment buildup per second is equal too.
  */
 export const TARGET_DPS_MULT = 2.3;
 
 export const WEAPON_CLASSES: Record<WeaponType, WeaponClass> = {
   sword: {
-    id: 'sword', name: 'Sword', desc: 'Balanced duelist. One quick slash per tap. Land hits to build Flow.',
-    steps: [{ windup: 0.08, active: 0.11, recovery: 0.3, dmgMult: 1, statusMult: 1, range: 2.45, lunge: 0.55 }],
+    id: 'sword', name: 'Sword & Shield', desc: 'Balanced duelist with a buckler. Tap to slash, hold to raise the shield.',
+    steps: [{ windup: 0.08, active: 0.11, recovery: 0.31, dmgMult: 1.15, statusMult: 1.15, range: 2.45, lunge: 0.55 }],
     comboWindow: 0,
     mechanic: {
-      kind: 'flow', name: 'Flow', max: 3, decay: 4, strikeMult: 1.5, rangeBonus: 0.5,
-      desc: 'Each hit builds Flow (max 3). At full Flow the next slash is a Flowing Strike: +50% damage and ailment buildup, wider reach. A perfect dodge fills Flow instantly. Flow fades after 4s without a hit and breaks when you are hit.',
+      kind: 'riposte', name: 'Riposte', holdToGuard: 0.12, perfect: 0.3, chip: 0.25, riposteWindow: 2, riposteMult: 1.5, staggerGain: 8,
+      desc: 'Hold to guard: incoming hits are blocked for 25% chip damage. Raise the shield right as a blow lands (within 0.3s) for a PERFECT BLOCK — no damage, the monster stumbles, and your next slash is a Riposte: +50% damage and buildup. Dodging drops the guard.',
     },
     dodgeCancel: { windup: false, recovery: 0.4 },
   },
@@ -381,31 +398,69 @@ export const WEAPON_CLASSES: Record<WeaponType, WeaponClass> = {
     },
     dodgeCancel: { windup: false, recovery: 0.6 },
   },
+  spear: {
+    id: 'spear', name: 'Spear', desc: 'Long polearm. Pokes from outside claw range. Perfect dodges set up the Counter-Thrust.',
+    steps: [{ windup: 0.1, active: 0.1, recovery: 0.28, dmgMult: 1.1, statusMult: 1.1, range: 3.2, lunge: 0.55 }],
+    comboWindow: 0,
+    mechanic: {
+      kind: 'skewer', name: 'Counter-Thrust', mult: 2, lungeBonus: 1.7, rangeBonus: 0.5,
+      desc: 'After a perfect dodge, your next thrust becomes a Counter-Thrust: you leap in and skewer the monster for double damage and buildup (instead of the usual counter bonus). Watch the cyan ring, then strike.',
+    },
+    dodgeCancel: { windup: false, recovery: 0.35 },
+  },
+  whip: {
+    id: 'whip', name: 'Chain Whip', desc: 'Five-metre lash. Cracks from safe distance; every third hit trips the monster.',
+    steps: [{ windup: 0.14, active: 0.12, recovery: 0.34, dmgMult: 1.38, statusMult: 1.38, range: 4.4, lunge: 0 }],
+    comboWindow: 0,
+    mechanic: {
+      kind: 'snare', name: 'Snare', every: 3, buildup: 45, root: 0.9,
+      desc: 'Every third lash in a row that lands is a Snaring Lash: heavy stagger buildup and the monster\'s legs tangle — it cannot circle or reposition for 0.9s. Missing or taking a hit resets the count.',
+    },
+    dodgeCancel: { windup: false, recovery: 0.3 },
+  },
+  bow: {
+    id: 'bow', name: 'Longbow', desc: 'Ranged. Tap for a quick shot, hold to draw. No ammo — the cost is standing still.',
+    steps: [{ windup: 0.09, active: 0.06, recovery: 0.25, dmgMult: 0.92, statusMult: 0.92, range: 30, lunge: 0 }],
+    comboWindow: 0,
+    ranged: true,
+    charge: {
+      holdToCharge: 0.18,
+      levels: [
+        { time: 0.55, dmgMult: 2.55, statusMult: 2.55, rangeBonus: 0, label: 'DRAWN' },
+        { time: 1.15, dmgMult: 4.2, statusMult: 4.2, rangeBonus: 0, label: 'FULL DRAW' },
+      ],
+      release: { windup: 0.08, active: 0.06, recovery: 0.4, dmgMult: 2.55, statusMult: 2.55, range: 30, lunge: 0 },
+    },
+    mechanic: {
+      kind: 'deadeye', name: 'Deadeye', minDist: 7, bonus: 0.2, closeDist: 2.2, closePenalty: 0.3,
+      desc: 'Arrows fly straight at where the monster stood — lead a moving target. Drawn shots that strike from 7m or more are LONGSHOTS: +20% damage and buildup. Arrows that must be shoved home (under 2.2m) lose 30%. No ammo; a draw dissolves if you dodge.',
+    },
+    dodgeCancel: { windup: false, recovery: 0 },
+  },
 };
 
 /** Sustained damage per second (in weapon-damage units) of each class's main rotations, all hits landing. */
 export function rotationDps(type: WeaponType): { name: string; dps: number; primary: boolean }[] {
   const W = WEAPON_CLASSES[type];
   const cyc = (st: WeaponStep) => st.windup + st.active + st.recovery;
-  if (type === 'sword') {
-    const st = W.steps[0];
-    const m = W.mechanic.kind === 'flow' ? W.mechanic : null;
-    const per = m ? m.max + 1 : 1; // hits per Flow cycle: `max` builders then one Flowing Strike
-    const total = m ? m.max * st.dmgMult + st.dmgMult * m.strikeMult : st.dmgMult;
-    return [{ name: 'slash + Flow', dps: total / (per * cyc(st)), primary: true }];
-  }
+  const loop = (st: WeaponStep, name: string) => [{ name, dps: st.dmgMult / cyc(st), primary: true }];
   if (type === 'dagger') {
     const total = W.steps.reduce((t, st) => t + st.dmgMult, 0);
     const time = W.steps.reduce((t, st) => t + cyc(st), 0);
     return [{ name: 'full chain', dps: total / time, primary: true }];
   }
-  const ch = W.charge!;
-  const rel = cyc(ch.release);
-  return [
-    { name: 'tap swing', dps: W.steps[0].dmgMult / cyc(W.steps[0]), primary: false },
-    { name: 'charged', dps: ch.levels[0].dmgMult / (ch.levels[0].time + rel), primary: true },
-    { name: 'max charge', dps: ch.levels[1].dmgMult / (ch.levels[1].time + rel), primary: false },
-  ];
+  if (W.charge) {
+    const ch = W.charge;
+    const rel = cyc(ch.release);
+    const primary = type === 'bow' ? 0 : 1; // bow's bread and butter is the first draw level; the great sword's the second
+    return [
+      { name: 'tap attack', dps: W.steps[0].dmgMult / cyc(W.steps[0]), primary: false },
+      ...ch.levels.map((l, i) => ({ name: l.label.toLowerCase(), dps: l.dmgMult / (l.time + rel), primary: i === primary })),
+    ];
+  }
+  if (type === 'sword') return loop(W.steps[0], 'slash loop');
+  if (type === 'spear') return loop(W.steps[0], 'thrust loop');
+  return loop(W.steps[0], 'crack loop');
 }
 
 // ---------------------------------------------------------------- gear
@@ -530,8 +585,8 @@ export const GEAR: GearDef[] = [
   // ======== WEAPON STATS ARE TIERED, NOT PER CLASS (see tests/balance.test.ts): plain 10 dmg; status 9 dmg + poison 30 /
   // paralysis 28 / stagger 40; element 10 dmg + 14 (rare materials) or 18 (epic); legendary 12 dmg + element 22 / poison 60.
   // Classes differ by mechanics and rhythm, never by raw numbers.
-  // ======== SWORDS (balanced, single slash)
-  W('iron_blade', 'Iron Blade', 'Standard issue. Honest steel, no frills.', 'sword', 10, {}, {}),
+  // ======== SWORDS & SHIELDS (balanced duelist; hold to guard, parry into Riposte)
+  W('iron_blade', 'Iron Blade', 'Standard issue blade and buckler.', 'sword', 10, {}, {}),
   W('venom_fang', 'Venom Fang', 'Bathed in scorpion venom.', 'sword', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 2, stinger_tip: 1 }),
   W('storm_sabre', 'Storm Sabre', 'Charged with a golem core.', 'sword', 9, { status: { type: 'paralysis', value: 28 } }, { core_shard: 1, granite_plate: 2, arcane_dust: 1 }),
   W('flame_blade', 'Flame Blade', 'Quenched in wolf blood, burns anyway.', 'sword', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, alpha_claw: 1 }),
@@ -550,6 +605,26 @@ export const GEAR: GearDef[] = [
   W('golem_crusher', 'Golem Crusher', 'Crushing weight. Breaks posture.', 'greatsword', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, core_shard: 2, rubble_chunk: 4 }),
   W('magma_greatsword', 'Magma Greatsword', 'Still molten at the core.', 'greatsword', 10, { element: { type: 'fire', value: 18 } }, { magma_heart: 1, core_shard: 2, granite_plate: 3 }),
   W('tidebreaker', 'Tidebreaker', 'Heavy as a wave.', 'greatsword', 10, { element: { type: 'water', value: 18 } }, { arcane_dust: 3, wyrm_scale: 1, granite_plate: 3 }),
+
+  // ======== SPEARS (long reach, one precise poke; perfect dodges become Counter-Thrusts)
+  W('sentinel_pike', 'Sentinel Pike', 'Honest wall pike. Poke from safety.', 'spear', 10, {}, { iron_scrap: 3, beast_sinew: 2 }),
+  W('venom_barb', 'Venom Barb', 'A scorpion stinger lashed to a haft.', 'spear', 9, { status: { type: 'poison', value: 30 } }, { stinger_tip: 2, venom_sac: 3, chitin_scrap: 2 }),
+  W('storm_lance', 'Storm Lance', 'A golem core crackles down its shaft.', 'spear', 9, { status: { type: 'paralysis', value: 28 } }, { core_shard: 2, granite_plate: 2, rubble_chunk: 3 }),
+  W('ember_pike', 'Ember Pike', 'Its leaf-shaped head never cools.', 'spear', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, alpha_claw: 1 }),
+  W('tide_pike', 'Tide Pike', 'Water runs along the fuller.', 'spear', 10, { element: { type: 'water', value: 14 } }, { arcane_dust: 2, beast_sinew: 2, iron_scrap: 2 }),
+
+  // ======== CHAIN WHIPS (4.4m lash; every third hit snares the monster's legs)
+  W('coil_snapper', 'Coil Snapper', 'Plain braided lash with a steel barb.', 'whip', 10, {}, { beast_sinew: 3, iron_scrap: 2 }),
+  W('fanglash', 'Fanglash', 'Wolf fangs sewn along the lash.', 'whip', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 3, wolf_pelt: 3, alpha_claw: 1 }),
+  W('scorpion_cord', 'Scorpion Cord', 'Drips venom from the sac in the grip.', 'whip', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 3, stinger_tip: 1 }),
+  W('stonebreaker', 'Stonebreaker', 'A golem fist on a chain. Trips anything.', 'whip', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, rubble_chunk: 3, core_shard: 2 }),
+  W('thunderlash', 'Thunderlash', 'Legendary storm lash. The crack echoes for miles.', 'whip', 12, { element: { type: 'thunder', value: 22 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
+
+  // ======== LONGBOWS (ranged; tap = quick shot, hold = draw, Deadeye rewards distance)
+  W('hunters_bow', "Hunter's Bow", 'Honest yew. Snap shots all day.', 'bow', 10, {}, { wolf_pelt: 3, beast_sinew: 2, iron_scrap: 1 }),
+  W('ember_bow', 'Ember Bow', 'Limbs of charred heartwood.', 'bow', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, arcane_dust: 2 }),
+  W('storm_bow', 'Storm Bow', 'A golem core powers every shot.', 'bow', 10, { element: { type: 'thunder', value: 18 } }, { magma_heart: 1, core_shard: 3, granite_plate: 3 }),
+  W('stingbow', 'Stingbow', 'Paralysis venom on every arrowhead.', 'bow', 9, { status: { type: 'paralysis', value: 28 } }, { venom_sac: 4, chitin_scrap: 3, stinger_tip: 2 }),
 
   // ======== ARMOR (skills only)
   ...armor,

@@ -5,7 +5,7 @@ Third-person arena combat (Next.js + TypeScript + Three.js). Static export, depl
 ## Controls
 | Input | Action |
 |---|---|
-| LMB / tap | Attack |
+| LMB / tap | Attack (tap) · hold to charge the great sword, draw the longbow, or raise the sword & shield's guard |
 | W A S D / swipe | Roll in that direction (relative to the camera; swipe works at any angle) |
 | R | Restart the fight |
 | ESC | Retreat to the hub |
@@ -34,7 +34,7 @@ Open with the floating **DEV** button (touch friendly) or `` ` `` / F3. Works in
 ## Player animation
 Procedural and capsule-only (`src/game/player-anim.ts`, tuned in `CONFIG.anim`). A capsule is symmetric around its axis, so yaw is invisible; motion is told with lean, squash and stretch, tumble, whirl, hop height, tremble, emissive flash and a spring layer for flinch / recoil.
 - **Dodge**: forward and sideways = tumbling **roll** (crouch, fold into a ball, whole-turn tumble, pop up with overshoot); backward = **slide** (feet lead, torso lags, low skid). `CONFIG.anim.dodgeStyle` forces either.
-- **Sword**: coil right, sweep across, snap back. **Daggers**: low stance, alternating slashes, thrust, whirling finisher. **Great Sword**: rear up, drive into the ground, tremor; charging trembles and heats up; charged and max-charge releases get bigger poses, max charge whirls.
+- **Sword**: coil right, sweep across, snap back. **Daggers**: low stance, alternating slashes, thrust, whirling finisher. **Great Sword**: rear up, drive into the ground, tremor; charging trembles and heats up; charged and max-charge releases get bigger poses, max charge whirls. **Sword & Shield**: the buckler lives on the off hand — planted square in front while guarding, cyan pulse through the perfect-block window, gold while the Riposte is ready. **Spear**: coil back, drive the point home; the Counter-Thrust adds a leap and a full extension. **Chain Whip**: the lash coils overhead then cracks forward; the Snaring Lash whirls a full turn around the body. **Longbow**: raised square and drawn with a growing tremble, the release snaps back with recoil.
 - Also: dash-in lean, idle breathing, hurt flinch (away from the attacker), counter-ready crouch with cyan glow, death topple, victory hops, dust puffs.
 - `tests/player-anim.test.ts` checks every clip against real capsule geometry (never below the floor, no hovering, no pops between phases, roll direction, whole-turn tumbles).
 
@@ -55,16 +55,19 @@ Procedural and capsule-only (`src/game/player-anim.ts`, tuned in `CONFIG.anim`).
 - **Collision**: each monster has a body made of circles (`EnemyDef.body`) that matches its model (a wolf's head, a golem's arms). Melee reach, the player's dash-in and lunge, and push-out all use the nearest SURFACE (`Enemy.bodyGap`), so the capsule can never end up inside a monster. The dev hitbox view draws the circles in cyan.
 - **Walking**: the gait phase advances with distance travelled (`stride` / `fullSpeed` per monster), so feet never skate. Circling monsters turn into their direction of travel (up to ~45 degrees off the player); attacks re-aim from there.
 - **Windups** follow a colossus rhythm: wolf ~0.85-1.3s, scorpion ~1.05-2.1s, golem ~2.3-2.7s. The glow, ground telegraph, creature pose and the HUD windup bar all run on the same timer.
-- **Dodge cancel** (`WeaponClass.dodgeCancel`): daggers cancel wind-up and recovery, the sword the last 60% of its recovery, the great sword only the last 40%. Never during active frames. A cancelled finished swing still counts for the combo; a cancelled wind-up does not. The combo timer freezes while you dodge.
+- **Dodge cancel** (`WeaponClass.dodgeCancel`): daggers and the longbow cancel their recovery freely, the whip after 70%, the spear after 65%, the sword & shield the last 60% of its recovery, the great sword only the last 40%. Never during active frames. A cancelled finished swing still counts for the combo; a cancelled wind-up does not. The combo timer freezes while you dodge.
 
 ## Weapon mechanics and HUD
 | Weapon | Mechanic | HUD widget |
 | --- | --- | --- |
-| Sword | **Flow**: each hit builds Flow (max 3). At full Flow the next slash is a Flowing Strike (+50% damage and buildup, +0.5 reach). Perfect dodge fills it, a hit breaks it, it fades after 4s. | 3 diamonds, pulsing gold at full |
+| Sword & Shield | **Riposte**: hold to guard (incoming hits cost 25% chip damage). Raise the shield within 0.3s of a blow landing for a PERFECT BLOCK — no damage, the monster stumbles, and the next slash is a Riposte (+50% damage and buildup, 2s window). Dodging drops the guard. | shield that fills cyan through the perfect-block window, gold while the Riposte is ready |
 | Daggers | **Evasion Chain**: 4 very fast hits. Dodging mid-chain never resets it and adds a stack (+15% damage and buildup per stack, max 3) until the chain ends. | 4 hit pips, 3 dodge stacks, window bar |
 | Great Sword | **Tempering**: hold to charge (two levels). Release within 0.3s of MAX CHARGE for +25%. Hold longer and it is wasted. | charge bar with level ticks and a shrinking sweet spot |
+| Spear | **Counter-Thrust**: while the counter window is open (after a perfect dodge), the next thrust leaps in and doubles the counter damage (instead of the usual +40%). | spear point that lights cyan while the window is open |
+| Chain Whip | **Snare**: every third lash in a row that lands trips the monster — heavy stagger buildup and tangled legs (it cannot circle or reposition for 0.9s). A miss or a hit taken resets the count. | 2 lashes count up to a pulsing gold snare tip |
+| Longbow | **Deadeye**: no ammo; tap for a quick shot, hold to draw (DRAWN / FULL DRAW). Arrows fly straight at where the monster stood — lead your shots. Drawn hits from 7m+ are LONGSHOTS (+20%); arrows shoved home under 2.2m lose 30%. | draw bar with level ticks + the cyan Longshot range pip |
 
-**Balance**: every class main rotation deals the same damage per second (`TARGET_DPS_MULT`, checked in `tests/balance.test.ts`: sword slash + Flow, the full dagger chain, the charged great sword swing), and ailment buildup uses the same multipliers. Weapon stats are tiered, not per class: plain 10 damage; status weapons 9 damage + poison 30 / paralysis 28 / stagger 40; element weapons 10 + 14 (18 for epic materials); legendaries 12 + 22 or poison 60. Classes differ by mechanics and rhythm only.
+**Balance**: every class main rotation deals the same damage per second (`TARGET_DPS_MULT`, checked in `tests/balance.test.ts`: the sword slash loop, the full dagger chain, the great sword's charged swing, the spear thrust loop, the whip crack loop and the longbow's drawn shot), and ailment buildup uses the same multipliers. Weapon stats are tiered, not per class: plain 10 damage; status weapons 9 damage + poison 30 / paralysis 28 / stagger 40; element weapons 10 + 14 (18 for epic materials); legendaries 12 + 22 or poison 60. Classes differ by mechanics and rhythm only.
 
 ## Upgrades (Lv 0 to 20)
 Every weapon, armor piece and trinket is upgraded in the Gear tab (tap a slot). Each level is paid only with materials from that piece's own monster pool (`gearSource`): commons for Lv 1-5, uncommons to 10, rares to 16, epics from 15, one legendary at Lv 20. Starter and mixed gear use the shared pool.
@@ -73,7 +76,7 @@ Every weapon, armor piece and trinket is upgraded in the Gear tab (tap a slot). 
 The dev panel has "Max gear Lv 20".
 
 ## Weapons
-`src/game/weapons.ts` builds a low-poly sword, twin daggers and great sword. The capsule stays bare; the weapon floats at its hands and follows lean, tumble and squash without being distorted (`placeWeapon`). Blades take the tint of the weapon's element or ailment. Hand poses live next to the body poses in `player-anim.ts` (a spit through the ball while rolling, whirling daggers, great sword rear-up and slam), and the dev panel's clip viewer previews them with whichever weapon you have equipped.
+`src/game/weapons.ts` builds every weapon from three.js primitives: blade weapons (sword, twin daggers, great sword) from one `BladeSpec`, plus a round buckler on the sword's off hand, a long spear, a chain whip and a longbow. The capsule stays bare; the weapons float at its hands and follow lean, tumble and squash without being distorted (`placeWeapon`). Blades, spear heads, whip barbs and bow limbs take the tint of the weapon's element or ailment. Hand poses live next to the body poses in `player-anim.ts` (a spit through the ball while rolling, whirling daggers, great sword rear-up and slam, the shield planted while guarding, the spear's lunge, the whip crack), and the dev panel's clip viewer previews them with whichever weapon you have equipped. Longbow arrows (`buildArrow`) fly as projectiles from where you stand — aim locks at release, exactly like the monsters' own attacks.
 
 ## Run locally
 Requires **Node.js >= 22.13** (Node 24 recommended). `npm test` runs jsdom + vitest, which need a modern Node — older versions (Node 20, or 22.x below 22.13) crash when starting the test workers.

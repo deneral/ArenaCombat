@@ -45,7 +45,7 @@ interface BladeSpec {
   fuller: boolean;
 }
 
-const SPECS: Record<WeaponType, BladeSpec> = {
+const SPECS: Record<'sword' | 'dagger' | 'greatsword', BladeSpec> = {
   sword: { L: 1.05, w: 0.13, t: 0.042, grip: 0.24, guardW: 0.36, guardT: 0.055, pommel: 0.045, fuller: true },
   dagger: { L: 0.46, w: 0.075, t: 0.03, grip: 0.14, guardW: 0.18, guardT: 0.036, pommel: 0.034, fuller: false },
   greatsword: { L: 1.65, w: 0.25, t: 0.075, grip: 0.5, guardW: 0.62, guardT: 0.08, pommel: 0.07, fuller: true },
@@ -56,6 +56,9 @@ export const WEAPON_TIP: Record<WeaponType, number> = {
   sword: SPECS.sword.grip / 2 + SPECS.sword.guardT + SPECS.sword.L,
   dagger: SPECS.dagger.grip / 2 + SPECS.dagger.guardT + SPECS.dagger.L,
   greatsword: SPECS.greatsword.grip / 2 + SPECS.greatsword.guardT + SPECS.greatsword.L,
+  spear: 1.45,
+  whip: 1.15,
+  bow: 0.85,
 };
 
 function bladeGeometry(w: number, L: number, t: number): THREE.ExtrudeGeometry {
@@ -72,18 +75,136 @@ function bladeGeometry(w: number, L: number, t: number): THREE.ExtrudeGeometry {
   return g;
 }
 
-function buildOne(type: WeaponType, tint: number | null): THREE.Group {
+/** Shared material palette for every hand-built weapon (bright satin steel — no env map in the arena). */
+function mats(tint: number | null) {
+  return {
+    steel: new THREE.MeshStandardMaterial({
+      color: 0xe4e9f0, metalness: 0.3, roughness: 0.38,
+      emissive: tint ?? 0x232b36, emissiveIntensity: tint ? 0.6 : 0.5,
+    }),
+    brass: new THREE.MeshStandardMaterial({ color: 0xc9a050, metalness: 0.35, roughness: 0.45, emissive: 0x2a1f0a, emissiveIntensity: 0.5 }),
+    leather: new THREE.MeshStandardMaterial({ color: 0x2f2119, roughness: 0.92, metalness: 0 }),
+    dark: new THREE.MeshStandardMaterial({ color: 0x8e949e, metalness: 0.3, roughness: 0.5 }),
+  };
+}
+
+function meshAt(geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D): THREE.Mesh {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  parent.add(m);
+  return m;
+}
+
+/** Off-hand buckler: round steel disc, brass rim, steel boss. Origin = disc center, facing +Z. */
+function buildShield(): THREE.Group {
+  const g = new THREE.Group();
+  const M = mats(null);
+  const disc = meshAt(new THREE.CylinderGeometry(0.3, 0.3, 0.045, 18), M.steel, 0, 0, 0, g);
+  disc.rotation.x = Math.PI / 2; // axis along Z: the face points forward
+  meshAt(new THREE.TorusGeometry(0.3, 0.024, 8, 28), M.brass, 0, 0, 0.01, g); // rim
+  meshAt(new THREE.SphereGeometry(0.085, 12, 10), M.dark, 0, 0, 0.045, g); // boss
+  meshAt(new THREE.BoxGeometry(0.16, 0.07, 0.06), M.leather, 0, 0, -0.05, g); // hand strap
+  return g;
+}
+
+/** Long spear: ash shaft, brass collar, leaf head, butt spike. Origin = grip center, head along +Y. */
+function buildSpear(tint: number | null): THREE.Group {
+  const g = new THREE.Group();
+  const M = mats(tint);
+  meshAt(new THREE.CylinderGeometry(0.026, 0.026, 2.1, 10), M.dark, 0, 0, 0, g); // shaft
+  meshAt(new THREE.CylinderGeometry(0.033, 0.033, 0.34, 10), M.leather, 0, 0, 0, g); // grip wrap
+  meshAt(new THREE.CylinderGeometry(0.04, 0.04, 0.06, 10), M.brass, 0, 1.07, 0, g); // collar
+  meshAt(bladeGeometry(0.085, 0.34, 0.03), M.steel, 0, 1.1, 0, g); // leaf head
+  const butt = meshAt(new THREE.ConeGeometry(0.03, 0.1, 8), M.brass, 0, -1.06, 0, g); // butt spike
+  butt.rotation.x = Math.PI;
+  if (tint !== null) {
+    const glow = new THREE.Mesh(
+      bladeGeometry(0.13, 0.37, 0.06),
+      new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.26, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    glow.position.y = 1.09;
+    g.add(glow);
+  }
+  return g;
+}
+
+/** Chain whip: leather handle, hanging lash of shrinking links, steel barb. Origin = grip center, lash along +Y. */
+function buildWhip(tint: number | null): THREE.Group {
+  const g = new THREE.Group();
+  const M = mats(tint);
+  meshAt(new THREE.CylinderGeometry(0.03, 0.026, 0.24, 10), M.leather, 0, 0, 0, g); // handle
+  meshAt(new THREE.SphereGeometry(0.036, 10, 8), M.brass, 0, -0.14, 0, g); // pommel
+  // the lash: links shrink along a gentle S-curve so a static mesh still reads as a moving whip
+  const LINKS = 8;
+  for (let i = 0; i < LINKS; i++) {
+    const f = i / (LINKS - 1);
+    const y = 0.13 + f * 0.92;
+    const x = Math.sin(f * 4.2) * 0.05 * (1 - f * 0.6);
+    const r = 0.042 * (1 - f * 0.55);
+    const link = meshAt(new THREE.TorusGeometry(r, 0.011, 6, 10), i % 2 ? M.dark : M.steel, x, y, 0, g);
+    link.rotation.y = (i % 2 ? 1 : 0.7) + f * 0.6;
+  }
+  const barb = meshAt(new THREE.OctahedronGeometry(0.05), M.steel, Math.sin(4.2) * 0.02, 1.1, 0, g); // steel barb
+  barb.rotation.z = 0.4;
+  if (tint !== null) {
+    barb.material = new THREE.MeshStandardMaterial({ color: 0xe4e9f0, metalness: 0.3, roughness: 0.38, emissive: tint, emissiveIntensity: 0.7 });
+  }
+  return g;
+}
+
+/** Longbow: leather riser, two recurved limbs of tapered cylinders, brass nocks, a taut string. Held vertical (+Y). */
+function buildBow(tint: number | null): THREE.Group {
+  const g = new THREE.Group();
+  const M = mats(tint);
+  meshAt(new THREE.CylinderGeometry(0.036, 0.036, 0.2, 10), M.leather, 0, 0, 0, g); // riser / grip
+  // limbs: three tapered segments each, bending away and slightly forward (recurve)
+  const seg = (y: number, z: number, rz: number) => {
+    const m = meshAt(new THREE.CylinderGeometry(0.015 * (1 - Math.abs(y) * 0.4), 0.019 * (1 - Math.abs(y) * 0.4), 0.42, 8), M.steel, 0, y, z, g);
+    m.rotation.z = rz;
+    return m;
+  };
+  seg(0.3, 0.01, 0.18);
+  seg(0.66, 0.045, 0.55);
+  seg(0.92, 0.13, 0.95);
+  seg(-0.3, 0.01, -0.18 + Math.PI); // rz offset by PI flips the cylinder downward
+  seg(-0.66, 0.045, -0.55 + Math.PI);
+  seg(-0.92, 0.13, -0.95 + Math.PI);
+  meshAt(new THREE.SphereGeometry(0.028, 8, 6), M.brass, 0, 0.84, 0.16, g); // upper nock
+  meshAt(new THREE.SphereGeometry(0.028, 8, 6), M.brass, 0, -0.84, 0.16, g); // lower nock
+  const string = meshAt(new THREE.CylinderGeometry(0.004, 0.004, 1.68, 6), M.dark, 0, 0, 0.165, g); // string
+  string.rotation.z = 0; // nocks sit forward of the grip, string spans them
+  if (tint !== null) {
+    const aura = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.02, 0.02, 1.75, 8),
+      new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    aura.position.set(0, 0, 0.02);
+    g.add(aura);
+  }
+  return g;
+}
+
+/** Arrow projectile mesh: thin shaft, steel head, three fletch vanes. Points along +Z (its travel direction). */
+export function buildArrow(tint: number | null): THREE.Group {
+  const g = new THREE.Group();
+  const M = mats(tint);
+  meshAt(new THREE.CylinderGeometry(0.011, 0.011, 0.6, 8), M.dark, 0, 0, 0, g).rotation.x = Math.PI / 2; // shaft
+  meshAt(new THREE.ConeGeometry(0.028, 0.1, 8), tint !== null ? new THREE.MeshStandardMaterial({ color: 0xe4e9f0, metalness: 0.3, roughness: 0.38, emissive: tint, emissiveIntensity: 0.8 }) : M.steel, 0, 0, 0.34, g); // head
+  for (let i = 0; i < 3; i++) {
+    const v = meshAt(new THREE.BoxGeometry(0.012, 0.07, 0.1), M.leather, 0, 0, -0.24, g);
+    v.rotation.z = (i / 3) * Math.PI * 2;
+    v.position.set(Math.sin((i / 3) * Math.PI * 2) * 0.02, Math.cos((i / 3) * Math.PI * 2) * 0.02, -0.24);
+  }
+  return g;
+}
+
+/** Blade weapons built from a BladeSpec (sword, dagger, great sword). Model origin = grip center, blade along +Y. */
+function buildOne(type: 'sword' | 'dagger' | 'greatsword', tint: number | null): THREE.Group {
   const sp = SPECS[type];
   const g = new THREE.Group();
 
-  const steel = new THREE.MeshStandardMaterial({
-    // no environment map in the arena, so full metal would render black: keep it a bright, slightly satin steel
-    color: 0xe4e9f0, metalness: 0.3, roughness: 0.38,
-    emissive: tint ?? 0x232b36, emissiveIntensity: tint ? 0.6 : 0.5,
-  });
-  const brass = new THREE.MeshStandardMaterial({ color: 0xc9a050, metalness: 0.35, roughness: 0.45, emissive: 0x2a1f0a, emissiveIntensity: 0.5 });
-  const leather = new THREE.MeshStandardMaterial({ color: 0x2f2119, roughness: 0.92, metalness: 0 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x8e949e, metalness: 0.3, roughness: 0.5 });
+  const { steel, brass, leather, dark } = mats(tint);
 
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number): THREE.Mesh => {
     const m = new THREE.Mesh(geo, mat);
@@ -118,16 +239,28 @@ function buildOne(type: WeaponType, tint: number | null): THREE.Group {
   return g;
 }
 
-/** Build the weapon rig for a class. `tint` = element / ailment color (0xRRGGBB) or null for plain steel. */
+/** Build the weapon rig for a class. `tint` = element / ailment color (0xRRGGBB) or null for plain steel.
+ *  Sword & Shield: main = blade, off = buckler. Daggers: twin blades. */
 export function buildWeaponRig(type: WeaponType, tint: number | null): WeaponRig {
   const group = new THREE.Group();
-  const main = buildOne(type, tint);
-  group.add(main);
+  let main: THREE.Group;
   let off: THREE.Group | null = null;
-  if (type === 'dagger') {
-    off = buildOne(type, tint);
-    group.add(off);
+  switch (type) {
+    case 'dagger':
+      main = buildOne('dagger', tint);
+      off = buildOne('dagger', tint);
+      break;
+    case 'sword':
+      main = buildOne('sword', tint);
+      off = buildShield();
+      break;
+    case 'spear': main = buildSpear(tint); break;
+    case 'whip': main = buildWhip(tint); break;
+    case 'bow': main = buildBow(tint); break;
+    default: main = buildOne(type, tint); break;
   }
+  group.add(main);
+  if (off) group.add(off);
   return {
     group, main, off, type,
     dispose() {

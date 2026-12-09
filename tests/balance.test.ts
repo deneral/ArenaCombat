@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from 'vitest';
 import {
-  ENEMIES, GEAR, PARTS, RARITIES, SKILLS, TARGET_DPS_MULT, WEAPON_CLASSES, rotationDps,
+  ENEMIES, GEAR, PARTS, RARITIES, SKILLS, TARGET_DPS_MULT, WEAPON_CLASSES, holdsButton, rotationDps,
   type GearDef, type WeaponType,
 } from '../src/game/data';
 import {
@@ -13,7 +13,7 @@ import {
 import { CONFIG } from '../src/game/config';
 import { circleGap, localToWorld } from '../src/game/combat-math';
 
-const CLASSES: WeaponType[] = ['sword', 'dagger', 'greatsword'];
+const CLASSES: WeaponType[] = ['sword', 'dagger', 'greatsword', 'spear', 'whip', 'bow'];
 const weapons = GEAR.filter((g) => g.slot === 'weapon');
 
 describe('weapon balance', () => {
@@ -43,6 +43,24 @@ describe('weapon balance', () => {
     const d = WEAPON_CLASSES.dagger.steps;
     expect(d[3].dmgMult).toBeGreaterThan(d[0].dmgMult * 1.4);
     expect(WEAPON_CLASSES.greatsword.steps[0].dmgMult).toBeGreaterThan(WEAPON_CLASSES.sword.steps[0].dmgMult * 2);
+  });
+
+  test('the six classes are six distinct mechanics with distinct rhythms', () => {
+    const kinds = new Set(CLASSES.map((c) => WEAPON_CLASSES[c].mechanic.kind));
+    expect(kinds.size).toBe(6);
+    expect(kinds).toEqual(new Set(['riposte', 'chain', 'temper', 'skewer', 'snare', 'deadeye']));
+  });
+
+  test('reach reads as designed: dagger < sword < great sword < spear < whip; only the bow is ranged', () => {
+    const reach = (c: WeaponType) => WEAPON_CLASSES[c].steps[0].range;
+    expect(reach('dagger')).toBeLessThan(reach('sword'));
+    expect(reach('sword')).toBeLessThan(reach('greatsword'));
+    expect(reach('greatsword')).toBeLessThan(reach('spear'));
+    expect(reach('spear')).toBeLessThan(reach('whip'));
+    expect(WEAPON_CLASSES.bow.ranged).toBe(true);
+    for (const c of CLASSES) if (c !== 'bow') expect(WEAPON_CLASSES[c].ranged ?? false).toBe(false);
+    // ranged classes never dash in: the quick shot fires from where you stand
+    expect(WEAPON_CLASSES.bow.steps[0].lunge).toBe(0);
   });
 
   test('dagger animations are short: a full chain takes about a second', () => {
@@ -80,6 +98,19 @@ describe('weapon balance', () => {
     expect(WEAPON_CLASSES.dagger.dodgeCancel.windup).toBe(true);
     expect(WEAPON_CLASSES.dagger.dodgeCancel.recovery).toBe(0);
     expect(WEAPON_CLASSES.sword.dodgeCancel.recovery).toBeLessThan(WEAPON_CLASSES.greatsword.dodgeCancel.recovery);
+    // only daggers may cancel the wind-up itself; the great sword holds its swing the longest
+    for (const c of CLASSES) if (c !== 'dagger') expect(WEAPON_CLASSES[c].dodgeCancel.windup).toBe(false);
+  });
+
+  test('longbow charges like the great sword: hold, two levels, a stronger release', () => {
+    const B = WEAPON_CLASSES.bow.charge!;
+    expect(B.holdToCharge).toBeGreaterThan(0.15);
+    expect(B.levels.map((l) => l.label)).toEqual(['DRAWN', 'FULL DRAW']);
+    expect(B.levels[1].dmgMult).toBeGreaterThan(B.levels[0].dmgMult);
+    expect(B.release.dmgMult).toBeGreaterThan(0);
+    expect(holdsButton(WEAPON_CLASSES.bow)).toBe(B.holdToCharge);
+    expect(holdsButton(WEAPON_CLASSES.sword)).toBe((WEAPON_CLASSES.sword.mechanic as { holdToGuard: number }).holdToGuard);
+    expect(holdsButton(WEAPON_CLASSES.spear)).toBeNull();
   });
 });
 

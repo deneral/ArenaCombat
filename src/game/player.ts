@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { CONFIG } from './config';
 import { dodgeDirFromKey, dodgeDirFromScreen, dodgeSpeedAt } from './combat-math';
-import { WEAPON_CLASSES, type WeaponClass, type WeaponStep, type WeaponType } from './data';
+import { WEAPON_CLASSES, holdsButton, type WeaponClass, type WeaponStep, type WeaponType } from './data';
 import type { Effects } from './effects';
 import type { CameraController } from './camera-controller';
 import { buildWeaponRig, placeWeapon, type WeaponRig } from './weapons';
@@ -39,11 +39,19 @@ export type DodgeKey = 'forward' | 'back' | 'left' | 'right';
 /** A dodge request: a WASD key, or a screen-space swipe vector (sy: down is +). */
 export type DodgeInput = DodgeKey | { sx: number; sy: number };
 export type DodgePhase = 'none' | 'startup' | 'active' | 'recovery';
+export type GuardPhase = 'none' | 'guarding';
 /** What the weapon HUD widget shows (see Hud.setWeaponHud). */
 export type WeaponHudState =
-  | { kind: 'flow'; name: string; pips: number; max: number; ready: boolean; decay: number }
+  /** Sword & Shield: shield up / perfect-block window draining / Riposte ready. */
+  | { kind: 'guard'; name: string; guarding: boolean; perfect: number; riposte: number }
   | { kind: 'chain'; name: string; hits: number; steps: number; window: number; stacks: number; maxStacks: number; bonus: number; live: boolean }
-  | { kind: 'temper'; name: string; charge: number; level: number; ticks: number[]; sweet: number };
+  | { kind: 'temper'; name: string; charge: number; level: number; ticks: number[]; sweet: number }
+  /** Spear: lights up while the counter window (Counter-Thrust) is open. */
+  | { kind: 'skewer'; name: string; ready: boolean }
+  /** Chain whip: consecutive lashes towards the Snaring Lash. */
+  | { kind: 'snare'; name: string; count: number; every: number; next: boolean }
+  /** Longbow: draw bar + whether the next drawn shot would be a Longshot. */
+  | { kind: 'draw'; name: string; charge: number; level: number; ticks: number[]; longshot: boolean };
 
 /** Nearest-surface query against the monster's body (see Enemy.bodyGap). */
 export type BodyQuery = (x: number, z: number) => { gap: number; nx: number; nz: number };
@@ -106,10 +114,18 @@ export class Player {
   private bufferedDodge: { key: DodgeInput; expires: number } | null = null;
   private bufferedAttack = 0;
   // weapon mechanics (see WEAPON_CLASSES[*].mechanic)
-  flow = 0; // sword: 0..max
-  private flowT = 0;
-  private flowing = false; // the current swing is a Flowing Strike
-  chainStacks = 0; // daggers: Evasion Chain stacks
+  // sword & shield: guard + riposte
+  guardPhase: GuardPhase = 'none';
+  guardT = 0; // seconds since the shield was raised (the perfect-block window drains this)
+  riposteT = 0; // remaining Riposte window (a perfect block opened it)
+  // whip: consecutive lashes towards the Snaring Lash
+  snareCount = 0;
+  // daggers: Evasion Chain stacks
+  chainStacks = 0;
+  // flags of the swing in flight (set at beginAttack, read by Game when the hit lands)
+  swingRiposte = false;
+  swingSnare = false;
+  swingSkewer = false;
   private bodyQ: BodyQuery | null = null;
   private comboBroken = false; // a hit knocked us out of the chain mid-swing
   private enemyRadius = 0.62;
@@ -190,9 +206,11 @@ export class Player {
     }
     this.comboStep = 0;
     this.comboT = 0;
-    this.flow = 0;
     this.chainStacks = 0;
-    this.flowing = false;
+    this.endGuard();
+    this.riposteT = 0;
+    this.snareCount = 0;
+    this.clearSwingFlags();
     this.cancelAttack();
   }
 
@@ -216,9 +234,9 @@ export class Player {
     }
   }
 
-  /** Attack button pressed. Charge weapons wait to tell tap from hold; others attack at once. */
+  /** Attack button pressed. Hold weapons (charge, guard) wait to tell tap from hold; others attack at once. */
   pressAttack(): void {
-    if (!this.weaponClass.charge) {
+    if (holdsButton(this.weaponClass) === null) {
       this.requestAttack();
       return;
     }
@@ -226,28 +244,34 @@ export class Player {
     this.holdT = 0;
   }
 
-  /** Attack button released: ends a charge (release strike) or counts as a tap. */
+  /** Attack button released: ends a charge / a guard (release strike or tap). */
   releaseAttack(): void {
-    if (!this.weaponClass.charge) return;
+    if (holdsButton(this.weaponClass) === null) return;
     const wasPressed = this.pressed;
     this.pressed = false;
+    if (this.guardPhase === 'guarding') {
+      this.endGuard(); // shield down; not a tap
+      return;
+    }
     if (this.attackPhase === 'charge') {
       this.releaseCharge();
-    } else if (wasPressed && this.holdT < this.weaponClass.charge.holdToCharge) {
+    } else if (wasPressed && this.holdT < (holdsButton(this.weaponClass) ?? 0)) {
       this.requestAttack(); // tap
     }
   }
 
   /** Touch: explicit hold start / cancel (swipe turns a hold into a dodge). */
   beginHold(): void {
-    if (!this.weaponClass.charge) return;
+    const h = holdsButton(this.weaponClass);
+    if (h === null) return;
     this.pressed = true;
-    this.holdT = this.weaponClass.charge.holdToCharge;
+    this.holdT = h;
   }
 
   cancelHold(): void {
     this.pressed = false;
     if (this.attackPhase === 'charge') this.cancelAttack();
+    if (this.guardPhase === 'guarding') this.endGuard();
   }
 
   private cancelAttack(): void {
@@ -280,12 +304,19 @@ export class Player {
     this.attackPhase = 'none';
     this.attackPhaseT = 0;
     this.attackHasHit = false;
-    this.flowing = false;
+    this.clearSwingFlags();
+  }
+
+  private clearSwingFlags(): void {
+    this.swingRiposte = false;
+    this.swingSnare = false;
+    this.swingSkewer = false;
   }
 
   /** Combo bookkeeping once a swing is done (normal end of recovery, or cancelled into a dodge). */
   private advanceCombo(): void {
     const W = this.weaponClass;
+    this.clearSwingFlags();
     if (this.comboBroken) {
       this.comboBroken = false;
       this.comboStep = 0;
@@ -304,7 +335,24 @@ export class Player {
   }
 
   private canStartAttack(): boolean {
-    return !this.dead && this.attackPhase === 'none' && this.dodgePhase === 'none';
+    return !this.dead && this.attackPhase === 'none' && this.dodgePhase === 'none' && this.guardPhase === 'none';
+  }
+
+  private canStartGuard(): boolean {
+    return !this.dead && this.guardPhase === 'none' && this.dodgePhase === 'none' && this.attackPhase === 'none';
+  }
+
+  /** Raise the shield (sword & shield). The first `perfect` seconds are the PERFECT BLOCK window. */
+  private beginGuard(): void {
+    if (!this.canStartGuard()) return;
+    this.guardPhase = 'guarding';
+    this.guardT = 0;
+    this.bufferedAttack = 0;
+  }
+
+  private endGuard(): void {
+    this.guardPhase = 'none';
+    this.guardT = 0;
   }
 
   private beginDodge(key: DodgeInput): void {
@@ -328,6 +376,8 @@ export class Player {
     if (m.kind === 'chain' && midChain && this.releaseMode === 'step') {
       this.chainStacks = Math.min(m.maxStacks, this.chainStacks + 1);
     }
+    // the shield drops the instant a dodge starts
+    if (this.guardPhase === 'guarding') this.endGuard();
     this.abortAttackForDodge();
     this.dodgePhase = 'startup';
     this.dodgePhaseT = 0;
@@ -349,14 +399,24 @@ export class Player {
       step: this.comboStep,
     };
     const m = this.weaponClass.mechanic;
-    this.flowing = false;
-    if (m.kind === 'flow' && this.flow >= m.max) {
-      // Flowing Strike: spend the full Flow on one empowered slash
-      this.flowing = true;
-      this.currentHit.dmgMult *= m.strikeMult;
-      this.currentHit.statusMult *= m.strikeMult;
+    this.clearSwingFlags();
+    if (m.kind === 'riposte' && this.riposteT > 0) {
+      // Riposte: a perfect block spent on one empowered slash
+      this.swingRiposte = true;
+      this.riposteT = 0;
+      this.currentHit.dmgMult *= m.riposteMult;
+      this.currentHit.statusMult *= m.riposteMult;
+      this.currentHit.label = 'RIPOSTE';
+    } else if (m.kind === 'skewer' && this.counterGlow > 0) {
+      // Counter-Thrust: leaps in during the counter window (the damage doubles in Game's counter logic)
+      this.swingSkewer = true;
+      this.currentHit.label = 'COUNTER-THRUST';
       this.currentHit.range += m.rangeBonus;
-      this.currentHit.label = 'FLOWING STRIKE';
+      this.curStep = { ...this.curStep, lunge: this.curStep.lunge + m.lungeBonus };
+    } else if (m.kind === 'snare' && this.snareCount >= m.every - 1) {
+      // the next lash that lands is the Snaring Lash (applied by Game on the hit)
+      this.swingSnare = true;
+      this.currentHit.label = 'SNARING LASH';
     } else if (m.kind === 'chain' && this.chainStacks > 0) {
       const k = 1 + m.perStack * this.chainStacks;
       this.currentHit.dmgMult *= k;
@@ -423,6 +483,11 @@ export class Player {
     this.bufferedAttack = 0;
     this.attackPhaseT = 0;
     this.approachT = 0;
+    // ranged classes never dash in: the shot flies from where you stand
+    if (this.weaponClass.ranged) {
+      this.attackPhase = 'windup';
+      return;
+    }
     // out of reach? dash in first
     const reach = this.currentHit.range - CONFIG.player.approach.stopMargin;
     this.attackPhase = this.gapAt(this.pos.x, this.pos.z).gap > reach ? 'approach' : 'windup';
@@ -438,45 +503,56 @@ export class Player {
 
   // ---------------- weapon mechanics ----------------
 
-  /** Flow fades one stack at a time while you are not landing hits. */
+  /** The Riposte window drains; the whip's lash count needs no timer (only misses / hits reset it). */
   private updateMechanics(dt: number): void {
-    const m = this.weaponClass.mechanic;
-    if (m.kind !== 'flow' || this.flow <= 0) return;
-    this.flowT -= dt;
-    if (this.flowT <= 0) {
-      this.flow = Math.max(0, this.flow - 1);
-      this.flowT = m.decay;
-    }
+    if (this.riposteT > 0) this.riposteT = Math.max(0, this.riposteT - dt);
   }
 
-  /** Our swing connected (recoil + mechanics). Called by Game. */
+  /** Our swing connected (recoil + mechanics). Called by Game once the hit is fully resolved. */
   hitConnected(strength = 1): void {
     this.anim.impact(strength);
     const m = this.weaponClass.mechanic;
-    if (m.kind === 'flow') {
-      if (this.flowing) this.flow = 0; // Flowing Strike spent the Flow
-      else this.flow = Math.min(m.max, this.flow + 1);
-      this.flowing = false;
-      this.flowT = m.decay;
+    if (m.kind === 'snare') {
+      // consecutive lashes towards the Snaring Lash; the snare itself resets the count
+      this.snareCount = this.swingSnare ? 0 : Math.min(m.every - 1, this.snareCount + 1);
+    }
+    // the swing's mechanic story is told: its flags retire with the hit
+    this.clearSwingFlags();
+  }
+
+  /** A swing whiffed (called by Game on recovery without a hit): the whip loses its rhythm. */
+  attackMissed(): void {
+    if (this.weaponClass.mechanic.kind === 'snare') this.snareCount = 0;
+  }
+
+  /** A perfect dodge rewards the weapon: an extra chain stack (daggers). The spear's Counter-Thrust reads
+   *  the counter window (counterGlow) directly, the sword's Riposte comes from perfect blocks instead. */
+  perfectDodged(): void {
+    const m = this.weaponClass.mechanic;
+    if (m.kind === 'chain') {
+      this.chainStacks = Math.min(m.maxStacks, this.chainStacks + 1);
     }
   }
 
-  /** A perfect dodge rewards the weapon: full Flow (sword) or an extra chain stack (daggers). */
-  perfectDodged(): void {
+  /** A PERFECT BLOCK connected on the shield (called by Game): open the Riposte window. */
+  perfectBlocked(): void {
     const m = this.weaponClass.mechanic;
-    if (m.kind === 'flow') {
-      this.flow = m.max;
-      this.flowT = m.decay;
-    } else if (m.kind === 'chain') {
-      this.chainStacks = Math.min(m.maxStacks, this.chainStacks + 1);
-    }
+    if (m.kind !== 'riposte') return;
+    this.riposteT = m.riposteWindow;
+    this.anim.pulse();
+    this.anim.hurt(0, 0.001); // a tiny spring pop, not a flinch
   }
 
   /** What the HUD widget shows for the equipped weapon. */
   get weaponHud(): WeaponHudState {
     const m = this.weaponClass.mechanic;
-    if (m.kind === 'flow') {
-      return { kind: 'flow', name: m.name, pips: this.flow, max: m.max, ready: this.flow >= m.max, decay: this.flow > 0 ? Math.max(0, Math.min(1, this.flowT / m.decay)) : 0 };
+    if (m.kind === 'riposte') {
+      return {
+        kind: 'guard', name: m.name,
+        guarding: this.guardPhase === 'guarding',
+        perfect: this.guardPhase === 'guarding' ? Math.max(0, 1 - this.guardT / m.perfect) : 0,
+        riposte: this.riposteT > 0 ? this.riposteT / m.riposteWindow : 0,
+      };
     }
     if (m.kind === 'chain') {
       const W = this.weaponClass;
@@ -489,14 +565,43 @@ export class Player {
         stacks: this.chainStacks, maxStacks: m.maxStacks, bonus: m.perStack * this.chainStacks, live,
       };
     }
+    if (m.kind === 'temper') {
+      const ch = this.weaponClass.charge!;
+      const last = ch.levels[ch.levels.length - 1];
+      const charging = this.attackPhase === 'charge';
+      const sweet = charging && this.chargeLevel === ch.levels.length - 1 ? Math.max(0, 1 - (this.chargeT - last.time) / m.window) : -1;
+      return {
+        kind: 'temper', name: m.name, charge: charging ? Math.min(1, this.chargeT / last.time) : -1,
+        level: this.chargeLevel, ticks: ch.levels.map((l) => l.time / last.time), sweet,
+      };
+    }
+    if (m.kind === 'skewer') {
+      return { kind: 'skewer', name: m.name, ready: this.counterGlow > 0 };
+    }
+    if (m.kind === 'snare') {
+      return { kind: 'snare', name: m.name, count: this.snareCount, every: m.every, next: this.swingSnare };
+    }
+    // deadeye (bow)
     const ch = this.weaponClass.charge!;
     const last = ch.levels[ch.levels.length - 1];
-    const charging = this.attackPhase === 'charge';
-    const sweet = charging && this.chargeLevel === ch.levels.length - 1 ? Math.max(0, 1 - (this.chargeT - last.time) / m.window) : -1;
+    const dist = Math.hypot(this.target.x - this.pos.x, this.target.z - this.pos.z);
     return {
-      kind: 'temper', name: m.name, charge: charging ? Math.min(1, this.chargeT / last.time) : -1,
-      level: this.chargeLevel, ticks: ch.levels.map((l) => l.time / last.time), sweet,
+      kind: 'draw', name: m.name,
+      charge: this.attackPhase === 'charge' ? Math.min(1, this.chargeT / last.time) : -1,
+      level: this.chargeLevel,
+      ticks: ch.levels.map((l) => l.time / last.time),
+      longshot: dist >= m.minDist,
     };
+  }
+
+  /** True while the shield is up (Game blocks incoming hits against this). */
+  get guarding(): boolean {
+    return this.guardPhase === 'guarding';
+  }
+
+  /** Charge level of the swing in flight: -1 = tap / quick shot, >= 0 = a charge release (drawn arrow, charged swing). */
+  get attackReleaseLevel(): number {
+    return this.releaseMode === 'charged' ? this.releaseLevel : -1;
   }
 
   // ---------------- simulation ----------------
@@ -591,11 +696,14 @@ export class Player {
 
   private updateAttack(dt: number, enemyPos: THREE.Vector3): void {
     const W = this.weaponClass;
-    // hold -> charge (great sword)
-    if (this.pressed && W.charge) {
+    const m = W.mechanic;
+    // hold -> charge (great sword, longbow) or -> guard (sword & shield)
+    if (this.pressed) {
       this.holdT += dt;
-      if (this.attackPhase === 'none' && this.holdT >= W.charge.holdToCharge && this.canStartAttack()) this.beginCharge();
+      if (m.kind === 'riposte' && this.holdT >= m.holdToGuard && this.canStartGuard()) this.beginGuard();
+      if (W.charge && this.attackPhase === 'none' && this.holdT >= W.charge.holdToCharge && this.canStartAttack()) this.beginCharge();
     }
+    if (this.guardPhase === 'guarding') this.guardT += dt;
     if (this.attackPhase === 'none') {
       if (this.comboT > 0 && this.dodgePhase === 'none') {
         this.comboT -= dt;
@@ -661,11 +769,11 @@ export class Player {
           this.attackPhase = 'none';
           this.attackPhaseT = 0;
           this.attackHasHit = false;
-          this.flowing = false;
           this.advanceCombo();
         }
         break;
     }
+    void enemyPos;
   }
 
   private clampToArena(): void {
@@ -680,6 +788,7 @@ export class Player {
 
   private buildAnimInput(): AnimInput {
     const D = CONFIG.player.dodge;
+    const m = this.weaponClass.mechanic;
     const input: AnimInput = {
       weapon: this.weaponClass.id,
       dead: this.dead,
@@ -689,7 +798,13 @@ export class Player {
       counterReady: this.counterGlow > 0,
       dodge: null,
       attack: null,
+      guard: null,
     };
+    if (this.guardPhase === 'guarding') {
+      const gm = this.weaponClass.mechanic.kind === 'riposte' ? this.weaponClass.mechanic : null;
+      input.guard = { t: this.guardT, perfect: gm ? Math.max(0, 1 - this.guardT / gm.perfect) : 0, riposte: this.riposteT > 0 };
+      return input;
+    }
     if (this.dodgePhase !== 'none') {
       input.dodge = {
         phase: this.dodgePhase,
@@ -705,6 +820,7 @@ export class Player {
       const ch = this.weaponClass.charge;
       const lastLevelTime = ch ? ch.levels[ch.levels.length - 1].time : 1;
       const releasing = this.releaseMode === 'charged';
+      const power = this.swingRiposte || this.swingSkewer || this.swingSnare ? 1 : 0;
       input.attack = {
         phase: this.attackPhase,
         t: this.attackPhaseT,
@@ -716,6 +832,7 @@ export class Player {
         charge: Math.min(1, this.chargeT / lastLevelTime),
         chargeLevel: this.attackPhase === 'charge' ? this.chargeLevel : releasing ? this.releaseLevel : -1,
         charged: releasing && this.attackPhase !== 'charge' && this.attackPhase !== 'approach',
+        power,
       };
     }
     return input;
@@ -797,14 +914,15 @@ export class Player {
     }
   }
 
-  /** Taking a hit knocks you out of a held charge / approach dash. */
+  /** Taking a hit knocks you out of a held charge / approach dash / guard, and ends any Riposte window. */
   interrupt(): void {
-    this.flow = 0;
-    this.flowing = false;
+    this.riposteT = 0;
+    this.snareCount = 0;
     this.chainStacks = 0;
     this.comboT = 0;
     this.comboStep = 0;
     this.comboBroken = true;
+    this.endGuard();
     if (this.attackPhase === 'charge' || this.attackPhase === 'approach') this.cancelAttack();
     this.pressed = false;
   }
@@ -830,10 +948,10 @@ export class Player {
     this.attackPhaseT = 0;
     this.comboStep = 0;
     this.comboT = 0;
-    this.flow = 0;
-    this.flowT = 0;
-    this.flowing = false;
-    this.chainStacks = 0;
+    this.riposteT = 0;
+    this.snareCount = 0;
+    this.endGuard();
+    this.clearSwingFlags();
     this.comboBroken = false;
     this.pressed = false;
     this.cancelAttack();

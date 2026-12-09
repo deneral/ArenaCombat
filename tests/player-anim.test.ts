@@ -241,7 +241,13 @@ describe('animator (smoothing + springs)', () => {
 
 
 describe('weapons', () => {
-  const types: WeaponType[] = ['sword', 'dagger', 'greatsword'];
+  const types: WeaponType[] = ['sword', 'dagger', 'greatsword', 'spear', 'whip', 'bow'];
+
+  const peak = (id: string, key: 'leanF' | 'leanR' | 'sy' | 'whirlAmp') => {
+    const clip = ANIM_CLIPS.find((c) => c.id === id)!;
+    const vals = sample(clip).map((s) => s.pose[key]);
+    return { max: Math.max(...vals), min: Math.min(...vals) };
+  };
 
   /** Place the weapon for a clip sample and return the blade tips (world, relative to the ground). */
   function tips(clip: AnimClip, t: number, w: WeaponType): THREE.Vector3[] {
@@ -306,10 +312,10 @@ describe('weapons', () => {
     }
   });
 
-  test('only daggers show an off hand', () => {
+  test('daggers and the sword & shield show an off hand; the rest are one-handed', () => {
     for (const w of types) {
       const res = resolvePose(computeTarget(ANIM_CLIPS.find((c) => c.id === 'idle')!.at(0, w), 0), 0);
-      expect(res.wb.vis > 0.5).toBe(w === 'dagger');
+      expect(res.wb.vis > 0.5).toBe(w === 'dagger' || w === 'sword');
     }
   });
 
@@ -330,6 +336,43 @@ describe('weapons', () => {
     // right = -X in the body frame
     expect(start.x).toBeLessThan(-0.5);
     expect(finish.x).toBeGreaterThan(0.5);
+  });
+
+  test('spear thrust drives the point forward, and the Counter-Thrust lunges deeper', () => {
+    const clip = ANIM_CLIPS.find((c) => c.id === 'spear_poke')!;
+    const s = WEAPON_CLASSES.spear.steps[0];
+    const coil = tips(clip, s.windup, 'spear')[0];
+    const hit = tips(clip, s.windup + s.active, 'spear')[0];
+    expect(hit.z).toBeGreaterThan(coil.z + 1.4); // the point travels forward
+    const skewer = ANIM_CLIPS.find((c) => c.id === 'spear_skewer')!;
+    const deep = tips(skewer, s.windup + s.active, 'spear')[0];
+    expect(deep.z).toBeGreaterThan(hit.z + 0.3); // the leap reaches further
+  });
+
+  test('whip snare whirls; the plain crack does not', () => {
+    expect(peak('whip_snare', 'whirlAmp').max).toBeGreaterThan(0.25);
+    expect(peak('whip_crack', 'whirlAmp').max).toBe(0);
+  });
+
+  test('bow draw shakes more as the draw deepens, and the release snaps forward', () => {
+    const charge = ANIM_CLIPS.find((c) => c.id === 'bow_draw')!;
+    expect(computeTarget(charge.at(1.1), 1.1).shake).toBeGreaterThan(computeTarget(charge.at(0.05), 0.05).shake * 2);
+    const rel = ANIM_CLIPS.find((c) => c.id === 'bow_release_1')!;
+    const aim = tips(rel, 0.05, 'bow')[0];
+    const snap = tips(rel, rel.duration, 'bow')[0];
+    expect(snap.z).toBeLessThan(aim.z + 0.1); // recoil: the bow settles back
+  });
+
+  test('guard stance crouches behind the shield and glows during the perfect-block window', () => {
+    const clip = ANIM_CLIPS.find((c) => c.id === 'sword_guard')!;
+    const early = computeTarget(clip.at(0.05), 0.05);
+    const late = computeTarget(clip.at(1.2), 1.2);
+    expect(early.sy).toBeLessThan(0.92); // crouched
+    expect(early.glow).toBeGreaterThan(0); // cyan perfect-block pulse
+    expect(early.glowHex).toBe(0x36e0d8);
+    expect(late.glowHex).toBe(0xffd27a); // gold while the Riposte window is open
+    const res = resolvePose(computeTarget(clip.at(0.05), 0.05), 0.05);
+    expect(res.wb.vis > 0.5).toBe(true); // the shield stays up
   });
 
   test('building and disposing rigs does not throw', () => {

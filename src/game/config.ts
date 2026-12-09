@@ -85,7 +85,7 @@ export const CONFIG = {
     faceLerp: 10,
     // attack timings / damage come from the equipped weapon class (see WEAPON_CLASSES in data.ts)
     attackInputBuffer: 0.16, // seconds an early attack press is remembered
-    /** Pressing attack when out of reach: the player dashes in to hit range first. */
+    /** Pressing attack when out of reach: the player dashes in to hit range first. Ranged weapons never dash. */
     approach: { speed: 22, maxTime: 0.42, stopMargin: 0.3 },
     /** Directional dodge (WASD). Startup -> active(i-frames) -> recovery. */
     dodge: {
@@ -96,6 +96,13 @@ export const CONFIG = {
       inputBuffer: 0.18,
       afterimageInterval: 0.03,
     },
+  },
+
+  /** Longbow projectiles (arrow flight + hit radius). */
+  bow: {
+    arrowSpeed: 36, // m/s
+    arrowRadius: 0.32, // hit radius around the arrow tip
+    maxDist: 32, // arrows die after this travel (m)
   },
 
   /**

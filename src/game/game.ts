@@ -21,13 +21,15 @@ import { Enemy, type HitboxSample } from './enemy';
 import { Hud } from './hud';
 import { Hub, type HubResult } from './hub';
 import { Profile } from './profile';
-import { ELEMENTS, PARTS, enemyById } from './data';
+import { ELEMENTS, PARTS, WEAPON_CLASSES, enemyById } from './data';
 import type { AilmentType } from './data';
 import { DebugOverlay, type DevAction, type DevFlag, type DevHost } from './debug';
 import type { DodgeKey } from './player';
 import type { WeaponType } from './data';
+import { holdsButton } from './data';
 import { installTheme } from './theme';
 import { pointInArc, pointInLunge, pointInCircle } from './combat-math';
+import { buildArrow } from './weapons';
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -74,6 +76,18 @@ export class Game {
   private fpsFrames = 0;
   private fps = 60;
   private debugTimer = 0;
+
+  /** Arrows in flight (longbow). Aim locks at release, exactly like enemy attacks. */
+  private arrows: {
+    group: THREE.Group;
+    pos: THREE.Vector3;
+    dir: THREE.Vector3;
+    travelled: number;
+    dmgMult: number;
+    statusMult: number;
+    label: string;
+    drawn: boolean;
+  }[] = [];
 
   // dispose bookkeeping
   private onKeyDown: (e: KeyboardEvent) => void;
@@ -269,9 +283,10 @@ export class Game {
     this.simTime += dt;
 
     // ---- update entities ----
-    // touch hold -> charge (great sword): holding still for a moment starts the charge
-    if (this.touch && !this.touch.holding && !this.touch.swiped && this.player.weaponClass.charge
-        && performance.now() - this.touch.t > this.player.weaponClass.charge.holdToCharge * 1000 + 60) {
+    // touch hold -> charge / guard (great sword, longbow, sword & shield): holding still for a moment starts it
+    const holdFor = holdsButton(this.player.weaponClass);
+    if (this.touch && !this.touch.holding && !this.touch.swiped && holdFor !== null
+        && performance.now() - this.touch.t > holdFor * 1000 + 60) {
       this.touch.holding = true;
       this.player.beginHold();
     }
@@ -292,6 +307,7 @@ export class Game {
 
     // ---- resolve combat ----
     this.resolvePlayerAttack();
+    this.updateArrows(dt);
     this.resolveEnemyAttack();
     if (this.counterT > 0) {
       this.counterT -= dt;
@@ -326,67 +342,148 @@ export class Game {
   //  COMBAT RESOLUTION
   // ================================================================
 
-  /** Player melee: damage only when the swing actually connects. */
+  /** Player melee: damage only when the swing actually connects. Ranged weapons fire projectiles instead. */
   private resolvePlayerAttack(): void {
+    if (this.roundState !== 'fighting' || this.player.weaponClass.ranged) return;
     const H = this.player.currentHit;
-    if (this.roundState !== 'fighting') return;
     if (this.player.attackPhase === 'active' && !this.player.attackHasHit && !this.enemy.dead && !this.enemy.burrowed) {
       // reach is measured to the monster's nearest body surface (a wolf's head counts, its center does not)
       const inRange = this.enemy.bodyGap(this.player.pos.x, this.player.pos.z).gap <= H.range;
-      if (inRange) {
-        this.player.attackHasHit = true;
-        const countered = this.counterT > 0;
-        const staggered = this.enemy.state === 'staggered';
-        const L = this.profile.loadout();
+      if (!inRange) return;
+      this.player.attackHasHit = true;
+      const contact = new THREE.Vector3(
+        (this.player.pos.x + this.enemy.pos.x) / 2,
+        1.15,
+        (this.player.pos.z + this.enemy.pos.z) / 2,
+      );
+      this.playerHitEnemy(H.dmgMult, H.statusMult, H.label, contact);
+    }
+  }
 
-        // weapon raw damage (Attack Up) + element damage (enemy weakness x Elemental Attack)
-        const phys = Math.max(1, L.damage) * L.mods.attackMult;
-        const elemMult = L.element ? this.enemy.def.elemMult[L.element.type] : 0;
-        const elem = L.element ? L.element.value * elemMult * L.mods.elementMult : 0;
-        // weapon class multiplier: dagger hits are small, great sword hits are huge, charge multiplies it
-        let dmg = (phys + elem) * H.dmgMult * CONFIG.tuning.playerDamageMult;
-        let ailMult = 1;
-        if (countered) {
-          dmg *= CONFIG.perfectDodge.counterDamageMult + L.mods.counterDmg;
-          ailMult = CONFIG.perfectDodge.counterStaggerMult;
-          this.counterT = 0; // single enhanced attack
-          this.player.setCounterGlow(false);
-          this.audio.counter();
+  /**
+   * Shared damage/ailment/feedback pipeline for every landed player hit (melee swings AND arrows).
+   * `mult` = the swing's damage multiplier, `label` = the HUD call-out (may be upgraded by the caller's bonuses).
+   */
+  private playerHitEnemy(dmgMult: number, statusMult: number, label: string, contact: THREE.Vector3): void {
+    const H = this.player.currentHit;
+    const countered = this.counterT > 0;
+    const staggered = this.enemy.state === 'staggered';
+    const L = this.profile.loadout();
+    const m = this.player.weaponClass.mechanic;
+
+    // weapon raw damage (Attack Up) + element damage (enemy weakness x Elemental Attack)
+    const phys = Math.max(1, L.damage) * L.mods.attackMult;
+    const elemMult = L.element ? this.enemy.def.elemMult[L.element.type] : 0;
+    const elem = L.element ? L.element.value * elemMult * L.mods.elementMult : 0;
+    let dmg = (phys + elem) * dmgMult * CONFIG.tuning.playerDamageMult;
+    let ailMult = 1;
+    if (countered) {
+      // Spear Counter-Thrust: the counter hit is a leaping skewer for double damage instead of the usual bonus
+      const counterMult = m.kind === 'skewer' && this.player.swingSkewer
+        ? m.mult + L.mods.counterDmg
+        : CONFIG.perfectDodge.counterDamageMult + L.mods.counterDmg;
+      dmg *= counterMult;
+      ailMult = CONFIG.perfectDodge.counterStaggerMult;
+      this.counterT = 0; // single enhanced attack
+      this.player.setCounterGlow(false);
+      this.audio.counter();
+    }
+    if (staggered) dmg *= CONFIG.ailments.stagger.damageTakenMultiplier;
+    if (this.devFlags.onehit) dmg = 99999;
+
+    this.enemy.takeDamage(dmg);
+    // status weapons: buildup of ONE ailment per hit (scaled by the matching skill)
+    const st = L.status;
+    const buildMult = !st ? 1 : st.type === 'poison' ? L.mods.poisonBuild : st.type === 'paralysis' ? L.mods.paralysisBuild : L.mods.staggerBuild;
+    const fired = this.enemy.dead || !st ? [] : this.enemy.applyAilments(
+      { [st.type]: st.value * buildMult * statusMult * ailMult },
+      L.mods.poisonDmg
+    );
+    // Chain whip Snaring Lash: extra stagger buildup + tangled legs
+    if (m.kind === 'snare' && this.player.swingSnare && !this.enemy.dead) {
+      if (this.enemy.applyAilments({ stagger: m.buildup * ailMult }, L.mods.poisonDmg).includes('stagger')) fired.push('stagger');
+      this.enemy.tangle(m.root);
+      this.fx.ring(this.enemy.pos.clone(), 2.0, 0.45, 0xffa44a, 0.35);
+      this.fx.sparks(new THREE.Vector3(contact.x, 0.4, contact.z), 12, 'white');
+    }
+
+    // feedback
+    const big = dmgMult >= 1.5 || label === 'RIPOSTE' || label === 'COUNTER-THRUST';
+    this.fx.sparks(contact, big ? 26 : dmgMult < 0.7 ? 8 : 16, 'white');
+    this.fx.flash(contact, big ? 0.45 : 0.28, 0xffffff);
+    if (label) this.hud.showHitLabel(label);
+    if (L.element) {
+      const hex = ELEMENTS[L.element.type].hex;
+      this.fx.flash(contact, elemMult > 1 ? 0.6 : 0.4, hex, 0.22);
+      if (elemMult > 1) this.fx.ring(contact.clone().setY(0.05), 1.3, 0.3, hex, 0.3);
+    }
+    this.audio.hitEnemy();
+    this.player.hitConnected(big ? 1.5 : dmgMult < 0.7 ? 0.5 : 1);
+    this.hitstop(big ? { duration: CONFIG.hitstop.onPlayerHit.duration * 1.6, scale: CONFIG.hitstop.onPlayerHit.scale } : dmgMult < 0.7 ? { duration: 0.04, scale: 0.1 } : CONFIG.hitstop.onPlayerHit);
+    this.camCtl.addTrauma(big ? 0.34 : dmgMult < 0.7 ? 0.1 : 0.22);
+    this.ailmentFx(fired);
+    void H;
+  }
+
+  /** Arrows in flight: straight line, aim locked at release; Deadeye scores range, shoves punish point-blank. */
+  private updateArrows(dt: number): void {
+    const B = CONFIG.bow;
+    const m = this.player.weaponClass.mechanic;
+    for (let i = this.arrows.length - 1; i >= 0; i--) {
+      const a = this.arrows[i];
+      const step = B.arrowSpeed * dt;
+      a.travelled += step;
+      a.pos.addScaledVector(a.dir, step);
+      a.group.position.copy(a.pos);
+
+      const hit = !this.enemy.dead && !this.enemy.burrowed && this.enemy.bodyGap(a.pos.x, a.pos.z).gap <= B.arrowRadius;
+      const wall = Math.hypot(a.pos.x, a.pos.z) >= CONFIG.arena.radius - 0.25;
+      if (hit) {
+        // Deadeye: drawn shots from afar are Longshots (+damage); arrows shoved home up close lose damage
+        const dist = Math.hypot(this.enemy.pos.x - this.player.pos.x, this.enemy.pos.z - this.player.pos.z);
+        let mult = a.dmgMult;
+        let statusMult = a.statusMult;
+        let label = a.label;
+        if (a.drawn && m.kind === 'deadeye') {
+          if (dist >= m.minDist) {
+            mult *= 1 + m.bonus;
+            statusMult *= 1 + m.bonus;
+            label = 'LONGSHOT';
+          } else if (dist < m.closeDist) {
+            mult *= 1 - m.closePenalty;
+            statusMult *= 1 - m.closePenalty;
+            label = 'SHOVE';
+          }
         }
-        if (staggered) dmg *= CONFIG.ailments.stagger.damageTakenMultiplier;
-        if (this.devFlags.onehit) dmg = 99999;
-
-        this.enemy.takeDamage(dmg);
-        // status weapons: buildup of ONE ailment per hit (scaled by the matching skill)
-        const st = L.status;
-        const buildMult = !st ? 1 : st.type === 'poison' ? L.mods.poisonBuild : st.type === 'paralysis' ? L.mods.paralysisBuild : L.mods.staggerBuild;
-        const fired = this.enemy.dead || !st ? [] : this.enemy.applyAilments(
-          { [st.type]: st.value * buildMult * H.statusMult * ailMult },
-          L.mods.poisonDmg
-        );
-
-        // feedback
-        const contact = new THREE.Vector3(
-          (this.player.pos.x + this.enemy.pos.x) / 2,
-          1.15,
-          (this.player.pos.z + this.enemy.pos.z) / 2
-        );
-        const big = H.dmgMult >= 1.5;
-        this.fx.sparks(contact, big ? 26 : H.dmgMult < 0.7 ? 8 : 16, 'white');
-        this.fx.flash(contact, big ? 0.45 : 0.28, 0xffffff);
-        if (H.label) this.hud.showHitLabel(H.label);
-        if (L.element) {
-          const hex = ELEMENTS[L.element.type].hex;
-          this.fx.flash(contact, elemMult > 1 ? 0.6 : 0.4, hex, 0.22);
-          if (elemMult > 1) this.fx.ring(contact.clone().setY(0.05), 1.3, 0.3, hex, 0.3);
+        this.playerHitEnemy(mult, statusMult, label, a.pos.clone().setY(1.15));
+      }
+      if (hit || wall || a.travelled >= B.maxDist) {
+        if (!hit && (wall || a.travelled >= B.maxDist)) {
+          this.fx.sparks(a.pos.clone().setY(1.05), 4, 'white');
         }
-        this.audio.hitEnemy();
-        this.player.hitConnected(big ? 1.5 : H.dmgMult < 0.7 ? 0.5 : 1);
-        this.hitstop(big ? { duration: CONFIG.hitstop.onPlayerHit.duration * 1.6, scale: CONFIG.hitstop.onPlayerHit.scale } : H.dmgMult < 0.7 ? { duration: 0.04, scale: 0.1 } : CONFIG.hitstop.onPlayerHit);
-        this.camCtl.addTrauma(big ? 0.34 : H.dmgMult < 0.7 ? 0.1 : 0.22);
-        this.ailmentFx(fired);
+        this.scene.remove(a.group);
+        a.group.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (mesh.geometry) mesh.geometry.dispose();
+          const mat = mesh.material as THREE.Material | undefined;
+          mat?.dispose();
+        });
+        this.arrows.splice(i, 1);
       }
     }
+  }
+
+  private clearArrows(): void {
+    for (const a of this.arrows) {
+      this.scene.remove(a.group);
+      a.group.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = mesh.material as THREE.Material | undefined;
+        mat?.dispose();
+      });
+    }
+    this.arrows = [];
   }
 
   private ailmentFx(fired: AilmentType[]): void {
@@ -430,6 +527,39 @@ export class Game {
       this.enemy.attackResolved = true;
       this.enemy.perfectDodged = true;
       this.triggerPerfectDodge(hb);
+    } else if (this.player.guarding && !this.player.dead && !this.devFlags.god) {
+      // ---- SWORD & SHIELD GUARD ----
+      this.enemy.attackResolved = true;
+      const def = this.enemy.attackDef!;
+      const m = this.player.weaponClass.mechanic;
+      const contact = new THREE.Vector3(
+        (this.player.pos.x + this.enemy.pos.x) / 2,
+        1.0,
+        (this.player.pos.z + this.enemy.pos.z) / 2,
+      );
+      if (m.kind === 'riposte' && this.player.guardT <= m.perfect) {
+        // PERFECT BLOCK: no damage, the monster stumbles, Riposte window opens
+        this.player.perfectBlocked();
+        this.enemy.addStagger(m.staggerGain);
+        this.hitstop({ duration: 0.16, scale: 0.05 });
+        this.camCtl.kickFov(CONFIG.camera.fovKickPerfect * 0.6);
+        this.camCtl.addTrauma(0.3);
+        this.audio.counter();
+        this.fx.ring(this.player.pos.clone(), 1.6, 0.4, 0x36e0d8, 0.3);
+        this.fx.flash(contact, 0.5, 0x36e0d8, 0.25);
+        this.fx.sparks(contact, 22, 'white');
+        this.hud.showHitLabel('PERFECT BLOCK');
+      } else {
+        // regular block: chip damage through the shield
+        const chip = def.damage * CONFIG.tuning.enemyDamageMult * this.enemy.def.damageMult
+          * (m.kind === 'riposte' ? m.chip : 0.25) * (1 - this.profile.loadout().mods.defense);
+        this.player.takeDamage(Math.max(0, chip));
+        this.audio.hitEnemy();
+        this.camCtl.addTrauma(0.2);
+        this.hitstop({ duration: 0.06, scale: 0.2 });
+        this.fx.sparks(contact, 14, 'white');
+        this.fx.flash(contact, 0.3, 0xffffff, 0.2);
+      }
     } else if (!this.player.dead && !this.devFlags.god) {
       // ---- PLAYER HIT ----
       this.enemy.attackResolved = true;
@@ -500,6 +630,35 @@ export class Game {
     const p = this.player.pos.clone().addScaledVector(fwd, 0.55);
     const H = this.player.currentHit;
     const wc = this.player.weaponClass.id;
+    if (wc === 'bow') {
+      // arrows fly where the monster stood at release (locked aim, like the monsters' own attacks)
+      const origin = this.player.pos.clone().addScaledVector(fwd, 0.5);
+      origin.y = 1.12;
+      const dir = new THREE.Vector3(this.enemy.pos.x - origin.x, 0, this.enemy.pos.z - origin.z).normalize();
+      const group = buildArrow(weaponTint(this.profile.loadout()));
+      group.position.copy(origin);
+      group.lookAt(origin.clone().add(dir));
+      this.scene.add(group);
+      this.arrows.push({
+        group, pos: origin.clone(), dir, travelled: 0,
+        dmgMult: H.dmgMult, statusMult: H.statusMult, label: H.label,
+        drawn: this.player.attackReleaseLevel >= 0,
+      });
+      this.fx.flash(origin.clone().addScaledVector(dir, 0.5), 0.18, 0xfff2cc, 0.16);
+      return;
+    }
+    if (wc === 'spear') {
+      // thrust: a tight vertical crescent where the point lands
+      this.fx.slash(p, facing, 0.75, Math.PI / 2);
+      return;
+    }
+    if (wc === 'whip') {
+      // crack: a wide low arc sweeping out to the lash's full range
+      const wide = H.label === 'SNARING LASH';
+      this.fx.trailArc(this.player.pos.clone(), facing, this.player.currentHit.range * 0.95, 0xffffff);
+      if (wide) this.fx.ring(this.player.pos.clone().addScaledVector(fwd, this.player.currentHit.range * 0.6), 1.6, 0.35, 0xffa44a, 0.3);
+      return;
+    }
     const scale = wc === 'greatsword' ? 1.35 + (H.label ? 0.35 : 0) : wc === 'dagger' ? 0.75 : 1;
     const tilt = wc === 'dagger' ? (H.step % 2 ? 0.7 : -0.7) : 0;
     this.fx.slash(p, facing, scale, tilt);
@@ -557,11 +716,12 @@ export class Game {
     }
   }
 
-  /** Whiff sound when the player swing reaches recovery without connecting. */
+  /** Whiff sound when the player swing reaches recovery without connecting (arrows may still be flying). */
   private playerAttackWhiffCheck(): void {
     const a = this.player.attackPhase;
-    if (a === 'recovery' && this.prevPlayerAttack === 'active' && !this.player.attackHasHit) {
+    if (a === 'recovery' && this.prevPlayerAttack === 'active' && !this.player.attackHasHit && !this.player.weaponClass.ranged) {
       this.audio.whiff();
+      this.player.attackMissed(); // the whip loses its lash rhythm
     }
     this.prevPlayerAttack = a;
   }
@@ -651,6 +811,7 @@ export class Game {
     this.restartT = 0;
     this.audio.telegraphStop();
     this.telegraphs.clear();
+    this.clearArrows();
     this.hud.hideOverlay();
     this.hud.setVisible(false);
     this.hub.show(result);
@@ -684,6 +845,7 @@ export class Game {
     this.player.reset(0, -5.6);
     this.enemy.reset(0, 5.6);
     this.fx.clear();
+    this.clearArrows();
     this.telegraphs.clear();
     this.hud.hideOverlay();
     this.camCtl.reset();
@@ -807,6 +969,7 @@ export class Game {
     window.removeEventListener('touchend', this.onTouchEnd);
     this.telegraphs.clear();
     this.fx.clear();
+    this.clearArrows();
     this.player.dispose(this.scene);
     this.enemy.dispose(this.scene);
     this.arena.dispose();

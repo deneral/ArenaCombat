@@ -83,6 +83,8 @@ export class Enemy {
   lastHitAt = -999;
   staggerT = 0;
   paralysisT = 0;
+  /** Chain whip Snare: seconds of tangled legs left (no repositioning; windups already started continue). */
+  tangleT = 0;
   poisonActive = false;
   poisonRemaining = 0;
   private poisonTick = 0;
@@ -158,6 +160,8 @@ export class Enemy {
     const ai = this.def.ai;
     const rage = this.enraged ? 1.18 : 1;
     let moving = 0;
+    const tangled = this.tangleT > 0;
+    if (tangled) this.tangleT -= dt;
 
     switch (this.state) {
       case 'idle': {
@@ -166,13 +170,13 @@ export class Enemy {
         const skip = (ctx.attacking || ctx.vulnerable) && close && now >= this.nextAttackAllowedAt;
         if (this.stateT >= this.observeDur || skip) this.setState('position');
         // keep drifting in the preferred band instead of standing still
-        moving = this.movePositionally(dt, playerPos, 0.6, rage);
+        moving = tangled ? 0 : this.movePositionally(dt, playerPos, 0.6, rage);
         this.turnToHeading(this.walkHeading(playerPos), dt, 5);
         break;
       }
 
       case 'position': {
-        moving = this.movePositionally(dt, playerPos, 1, rage);
+        moving = tangled ? 0 : this.movePositionally(dt, playerPos, 1, rage);
         this.turnToHeading(this.walkHeading(playerPos), dt, CONFIG.enemy.turnLerp);
         if (now >= this.nextAttackAllowedAt) {
           const pick = this.chooseAttack(this.distTo(playerPos), ctx);
@@ -621,6 +625,12 @@ export class Enemy {
     return this.applyAilments({ stagger: v }).includes('stagger');
   }
 
+  /** Chain whip Snare: the monster's legs tangle — it cannot circle or reposition for a moment. */
+  tangle(sec: number): void {
+    if (this.dead) return;
+    this.tangleT = Math.max(this.tangleT, sec);
+  }
+
   private breakStagger(): void {
     this.cancelAttack();
     this.setState('staggered');
@@ -697,6 +707,7 @@ export class Enemy {
     this.poisonRemaining = 0;
     this.paralysisT = 0;
     this.staggerT = 0;
+    this.tangleT = 0;
     this.lastAttacks = [];
     this.cancelAttack();
     this.setState('idle');

@@ -142,7 +142,7 @@ describe('upgrade panel', () => {
     const hub = new Hub(mount, new Profile(), () => undefined);
     hub.show();
     click(mount.querySelector('[data-tab="equip"]'));
-    expect(mount.textContent).toContain('Flow');
+    expect(mount.textContent).toContain('Riposte');
   });
 });
 
@@ -160,9 +160,21 @@ describe('hud', () => {
     hud.setWeaponHud({ kind: 'temper', name: 'Tempering', charge: 0.5, level: 0, ticks: [0.48, 1], sweet: -1 });
     expect(mount.querySelector('[data-wbody]')!.classList.contains('live')).toBe(true);
     expect(mount.querySelector('[data-wnote]')!.textContent).toBe('CHARGED');
-    hud.setWeaponHud({ kind: 'flow', name: 'Flow', pips: 3, max: 3, ready: true, decay: 1 });
-    expect(mount.querySelectorAll('.hud-wbody .dia.on').length).toBe(3);
-    expect(mount.querySelector('[data-wnote]')!.textContent).toBe('STRIKE READY');
+    hud.setWeaponHud({ kind: 'guard', name: 'Riposte', guarding: true, perfect: 0.5, riposte: 0 });
+    expect(mount.querySelector('.hud-shield')).not.toBeNull();
+    expect(mount.querySelector('[data-wnote]')!.textContent).toBe('PARRY NOW');
+    hud.setWeaponHud({ kind: 'guard', name: 'Riposte', guarding: true, perfect: 0, riposte: 1 });
+    expect(mount.querySelector('[data-wnote]')!.textContent).toBe('RIPOSTE READY');
+    hud.setWeaponHud({ kind: 'skewer', name: 'Counter-Thrust', ready: true });
+    expect(mount.querySelector('.hud-wbody .tip.on')).not.toBeNull();
+    expect(mount.querySelector('[data-wnote]')!.textContent).toBe('COUNTER-THRUST READY');
+    hud.setWeaponHud({ kind: 'snare', name: 'Snare', count: 2, every: 3, next: false });
+    expect(mount.querySelectorAll('.hud-wbody .pip.on').length).toBe(2);
+    hud.setWeaponHud({ kind: 'snare', name: 'Snare', count: 2, every: 3, next: true });
+    expect(mount.querySelector('.hud-wbody.snare.next')).not.toBeNull();
+    hud.setWeaponHud({ kind: 'draw', name: 'Deadeye', charge: 0.5, level: 0, ticks: [0.48, 1], longshot: true });
+    expect(mount.querySelector('.hud-wbody .ls.on')).not.toBeNull();
+    expect(mount.querySelector('[data-wnote]')!.textContent).toBe('DRAWN');
     hud.setWeaponHud({ kind: 'chain', name: 'Evasion Chain', hits: 2, steps: 4, window: 0.5, stacks: 2, maxStacks: 3, bonus: 0.3, live: true });
     expect(mount.querySelectorAll('.hud-wbody .pip.on').length).toBe(2);
     expect(mount.querySelectorAll('.hud-wbody .stk.on').length).toBe(2);

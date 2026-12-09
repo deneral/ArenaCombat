@@ -85,8 +85,8 @@ export class Hud {
         <div class="ac-bar hud-pbar"><i></i></div>
       </div>
       <div class="hud-hints" data-hints>
-        <span class="mouse"><b>Click</b> attack · hold to charge &nbsp; <b>W A S D</b> roll &nbsp; <b>R</b> restart &nbsp; <b>Esc</b> hub</span>
-        <span class="touch"><b>Tap</b> attack · hold to charge &nbsp; <b>Swipe</b> roll</span>
+        <span class="mouse"><b>Click</b> attack · hold to charge / guard / draw &nbsp; <b>W A S D</b> roll &nbsp; <b>R</b> restart &nbsp; <b>Esc</b> hub</span>
+        <span class="touch"><b>Tap</b> attack · hold to charge / guard / draw &nbsp; <b>Swipe</b> roll</span>
       </div>
       <div class="hud-vignette" data-vignette></div>
       <div class="hud-flash" data-flash></div>
@@ -155,25 +155,29 @@ export class Hud {
 
   /**
    * The widget for the equipped weapon's mechanic:
-   *   flow    sword: diamonds that fill as hits land; pulses gold at full Flow
+   *   guard   sword & shield: a shield that glows during the perfect-block window, gold while the Riposte window is open
    *   chain   daggers: 4 hit pips + dodge stacks + a window bar that survives dodges
    *   temper  great sword: charge bar with level ticks and a shrinking sweet spot at max charge
+   *   skewer  spear: a spear point that lights up while the counter window is open
+   *   snare   chain whip: 3 pips filling towards the Snaring Lash
+   *   draw    longbow: draw bar with level ticks + the Deadeye (Longshot) range pip
    */
   setWeaponHud(w: WeaponHudState): void {
     if (this.wKind !== w.kind) this.buildWeaponWidget(w);
     const cls = (el: HTMLElement | HTMLElement[], on: boolean, c = 'on') => (Array.isArray(el) ? el : [el]).forEach((e) => e.classList.toggle(c, on));
-    if (w.kind === 'flow') {
-      (this.wEls.pips as HTMLElement[]).forEach((e, i) => e.classList.toggle('on', i < w.pips));
-      cls(this.wBody, w.ready, 'ready');
-      (this.wEls.decay as HTMLElement).style.transform = `scaleX(${w.decay})`;
-      this.wNote.textContent = w.ready ? 'STRIKE READY' : '';
+    if (w.kind === 'guard') {
+      cls(this.wBody, w.guarding, 'live');
+      cls(this.wBody, w.perfect > 0, 'perfect');
+      cls(this.wBody, w.riposte > 0, 'riposte');
+      (this.wEls.perfect as HTMLElement).style.transform = `scaleX(${w.guarding ? Math.max(0.001, w.perfect) : 0})`;
+      this.wNote.textContent = w.riposte > 0 ? 'RIPOSTE READY' : w.perfect > 0 ? 'PARRY NOW' : '';
     } else if (w.kind === 'chain') {
       (this.wEls.pips as HTMLElement[]).forEach((e, i) => e.classList.toggle('on', i < w.hits));
       (this.wEls.stacks as HTMLElement[]).forEach((e, i) => e.classList.toggle('on', i < w.stacks));
       cls(this.wBody, w.live, 'live');
       (this.wEls.window as HTMLElement).style.transform = `scaleX(${w.window})`;
       this.wNote.textContent = w.bonus > 0 ? `+${Math.round(w.bonus * 100)}% DMG` : '';
-    } else {
+    } else if (w.kind === 'temper') {
       const bar = this.wEls.fill as HTMLElement;
       const key = `${w.charge.toFixed(2)}|${w.level}|${w.sweet.toFixed(2)}`;
       if (key !== this.wCache) {
@@ -185,6 +189,26 @@ export class Hud {
         (this.wEls.sweet as HTMLElement).style.opacity = w.sweet >= 0 ? String(0.35 + 0.65 * w.sweet) : '0';
         this.wNote.textContent = w.sweet >= 0 ? 'RELEASE!' : w.level === 0 ? 'CHARGED' : '';
       }
+    } else if (w.kind === 'skewer') {
+      cls(this.wEls.tip as HTMLElement, w.ready);
+      cls(this.wBody, w.ready, 'live');
+      this.wNote.textContent = w.ready ? 'COUNTER-THRUST READY' : '';
+    } else if (w.kind === 'snare') {
+      (this.wEls.pips as HTMLElement[]).forEach((e, i) => e.classList.toggle('on', i < w.count));
+      cls(this.wBody, w.next, 'next');
+      this.wNote.textContent = w.next ? 'SNARING LASH!' : `${w.count}/${w.every - 1}`;
+    } else {
+      // draw (longbow)
+      const bar = this.wEls.fill as HTMLElement;
+      const key = `${w.charge.toFixed(2)}|${w.level}|${w.longshot}`;
+      if (key !== this.wCache) {
+        this.wCache = key;
+        bar.style.transform = `scaleX(${Math.max(0, w.charge)})`;
+        bar.style.background = w.level >= 1 ? '#ff3a18' : w.level === 0 ? 'var(--ac-orange)' : 'var(--ac-amber)';
+        cls(this.wBody, w.charge >= 0, 'live');
+        (this.wEls.ls as HTMLElement).classList.toggle('on', w.longshot);
+        this.wNote.textContent = w.level >= 1 ? 'FULL DRAW' : w.level === 0 ? 'DRAWN' : w.longshot ? 'LONGSHOT RANGE' : '';
+      }
     }
   }
 
@@ -195,22 +219,35 @@ export class Hud {
     this.wNote.textContent = '';
     this.wEls = {};
     const mk = (n: number, c: string) => Array.from({ length: n }, () => `<i class="${c}"></i>`).join('');
-    if (w.kind === 'flow') {
-      this.wBody.className = 'hud-wbody flow';
-      this.wBody.innerHTML = `<div class="row">${mk(w.max, 'dia')}</div><div class="hud-wline"><i data-w="decay"></i></div>`;
-      this.wEls.pips = [...this.wBody.querySelectorAll('.dia')] as HTMLElement[];
-      this.wEls.decay = this.wBody.querySelector('[data-w="decay"]') as HTMLElement;
+    if (w.kind === 'guard') {
+      this.wBody.className = 'hud-wbody guard';
+      this.wBody.innerHTML = `<div class="hud-shield"><i data-w="perfect"></i></div>`;
+      this.wEls.perfect = this.wBody.querySelector('[data-w="perfect"]') as HTMLElement;
     } else if (w.kind === 'chain') {
       this.wBody.className = 'hud-wbody chain';
       this.wBody.innerHTML = `<div class="row">${mk(w.steps, 'pip')}<span class="gap"></span>${mk(w.maxStacks, 'stk')}</div><div class="hud-wline"><i data-w="window"></i></div>`;
       this.wEls.pips = [...this.wBody.querySelectorAll('.pip')] as HTMLElement[];
       this.wEls.stacks = [...this.wBody.querySelectorAll('.stk')] as HTMLElement[];
       this.wEls.window = this.wBody.querySelector('[data-w="window"]') as HTMLElement;
-    } else {
+    } else if (w.kind === 'temper') {
       this.wBody.className = 'hud-wbody temper';
       this.wBody.innerHTML = `<div class="hud-wbar"><i data-w="fill"></i><b data-w="sweet"></b>${w.ticks.map((t) => `<u style="left:${t * 100}%"></u>`).join('')}</div>`;
       this.wEls.fill = this.wBody.querySelector('[data-w="fill"]') as HTMLElement;
       this.wEls.sweet = this.wBody.querySelector('[data-w="sweet"]') as HTMLElement;
+    } else if (w.kind === 'skewer') {
+      this.wBody.className = 'hud-wbody skewer';
+      this.wBody.innerHTML = `<div class="row"><i class="tip"></i></div>`;
+      this.wEls.tip = this.wBody.querySelector('.tip') as HTMLElement;
+    } else if (w.kind === 'snare') {
+      this.wBody.className = 'hud-wbody snare';
+      this.wBody.innerHTML = `<div class="row">${mk(w.every - 1, 'pip')}<i class="tip snare-tip"></i></div>`;
+      this.wEls.pips = [...this.wBody.querySelectorAll('.pip')] as HTMLElement[];
+    } else {
+      // draw (longbow)
+      this.wBody.className = 'hud-wbody draw';
+      this.wBody.innerHTML = `<div class="row"><div class="hud-wbar grow"><i data-w="fill"></i>${w.ticks.map((t) => `<u style="left:${t * 100}%"></u>`).join('')}</div><i class="ls"></i></div>`;
+      this.wEls.fill = this.wBody.querySelector('[data-w="fill"]') as HTMLElement;
+      this.wEls.ls = this.wBody.querySelector('.ls') as HTMLElement;
     }
   }
 
@@ -356,6 +393,26 @@ const CSS = `
 .hud-wbar u{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:rgba(255,255,255,.55)}
 .hud-wbar b{position:absolute;top:0;bottom:0;right:0;width:22%;background:rgba(255,255,255,.35);opacity:0;border-left:1px solid #fff}
 .hud-wbody.temper:not(.live) .hud-wbar{opacity:.55}
+/* sword & shield: guard shield */
+.hud-shield{position:relative;width:52px;height:14px;margin:2px 0 1px;border:1px solid var(--ac-brass);border-radius:7px 7px 10px 10px;background:rgba(8,6,5,.7);overflow:hidden}
+.hud-shield i{position:absolute;inset:0;transform-origin:left center;transform:scaleX(0);background:var(--ac-cyan);box-shadow:0 0 10px rgba(54,224,216,.8)}
+.hud-wbody.guard:not(.live) .hud-shield{opacity:.55}
+.hud-wbody.guard.perfect .hud-shield{animation:hudflow .4s infinite alternate;border-color:var(--ac-cyan)}
+.hud-wbody.guard.riposte .hud-shield{border-color:var(--ac-brass-hi)}
+.hud-wbody.guard.riposte .hud-shield i{background:var(--ac-brass-hi);box-shadow:0 0 12px rgba(255,215,120,.9)}
+/* spear: counter-thrust tip */
+.hud-wbody .tip{width:0;height:0;border-left:12px solid transparent;border-right:12px solid transparent;border-bottom:18px solid rgba(255,255,255,.14);margin:0 2px;transition:filter .1s}
+.hud-wbody .tip.on{border-bottom-color:var(--ac-cyan);filter:drop-shadow(0 0 6px rgba(54,224,216,.9))}
+.hud-wbody.skewer.live .tip{animation:hudflow .5s infinite alternate}
+/* whip: snare pips + gold tip */
+.hud-wbody.snare .pip.on{background:var(--ac-tx0)}
+.hud-wbody.snare .snare-tip{border-bottom-color:rgba(255,180,60,.45)}
+.hud-wbody.snare.next .snare-tip{border-bottom-color:var(--ac-amber);filter:drop-shadow(0 0 8px rgba(255,180,40,.9));animation:hudflow .35s infinite alternate}
+/* longbow: draw bar + deadeye pip */
+.hud-wbar.grow{flex:1;height:8px}
+.hud-wbody .ls{width:10px;height:10px;transform:rotate(45deg);border:1px solid var(--ac-cyan);background:transparent;flex:none}
+.hud-wbody .ls.on{background:var(--ac-cyan);box-shadow:0 0 8px rgba(54,224,216,.7)}
+.hud-wbody.draw:not(.live) .hud-wbar{opacity:.55}
 .hud-counter{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);margin-bottom:var(--ac-s3);display:flex;align-items:center;gap:var(--ac-s2);opacity:0;transition:opacity .12s;background:rgba(8,16,18,.72);border:1px solid var(--ac-cyan);border-radius:var(--ac-r-pill);padding:3px 12px 3px 5px;font-size:var(--ac-fs-label);font-weight:800;letter-spacing:.2em;color:var(--ac-cyan);white-space:nowrap}
 .hud-counter.on{opacity:1}
 .hud-ring{width:22px;height:22px;transform:rotate(-90deg)}
