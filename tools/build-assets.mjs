@@ -24,13 +24,25 @@ export const ICONS = {
   // elements + ailments
   'el-fire': 'fire', 'el-water': 'water-drop', 'el-thunder': 'lightning-helix',
   'st-poison': 'poison-bottle', 'st-paralysis': 'spider-web', 'st-stagger': 'shield-impact',
-  // enemies
-  'enemy-fangmaw': 'wolf-head', 'enemy-rockhide': 'rock-golem', 'enemy-venomtail': 'scorpion',
+  // enemies (one icon per species)
+  'enemy-fangmaw': 'wolf-head', 'enemy-stonehide': 'bear-head', 'enemy-venomtail': 'scorpion',
+  'enemy-sawclaw': 'saw-claw', 'enemy-cinderdrake': 'fire-breath', 'enemy-stormdrake': 'spiked-dragon-head',
+  // families (shared bone structure groups in the hub)
+  'family-beast': 'paw', 'family-insect': 'insect-jaws', 'family-drake': 'dragon-head',
   // parts
   'part-wolf_pelt': 'animal-hide', 'part-sharp_fang': 'fangs', 'part-alpha_claw': 'claw', 'part-packlord_mane': 'wolf-howl', 'part-moonfang_crystal': 'crystal-shine',
   'part-rubble_chunk': 'rock', 'part-granite_plate': 'stone-block', 'part-core_shard': 'planet-core', 'part-magma_heart': 'bleeding-heart', 'part-ancient_runestone': 'rune-stone',
   'part-chitin_scrap': 'beetle-shell', 'part-venom_sac': 'death-juice', 'part-stinger_tip': 'wasp-sting', 'part-obsidian_carapace': 'spiked-shell', 'part-deathstalker_stinger': 'scorpion-tail',
   'part-iron_scrap': 'iron-cross', 'part-beast_sinew': 'wool', 'part-arcane_dust': 'sparkles', 'part-wyrm_scale': 'dorsal-scales', 'part-elder_essence': 'hourglass',
+  // Sawclaw (razor mantis)
+  'part-serrated_chitin': 'hand-saw', 'part-razor_limb': 'razor', 'part-wing_case': 'bat-wing',
+  'part-storm_antenna': 'electric-whip', 'part-tempest_scythe': 'scythe',
+  // Cinderdrake (ember drake)
+  'part-ash_scale': 'fish-scales', 'part-ember_fang': 'tooth', 'part-flame_gland': 'flame',
+  'part-molten_crown': 'crown', 'part-eternal_ember': 'fire',
+  // Stormdrake (thunder drake)
+  'part-storm_scale': 'dorsal-scales', 'part-arc_fang': 'hook', 'part-fulgur_spine': 'crystal-shine',
+  'part-thunder_gland': 'electric', 'part-tempest_crown': 'crowned-skull',
 };
 
 const SIZE = 160;

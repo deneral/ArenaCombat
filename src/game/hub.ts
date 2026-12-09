@@ -11,7 +11,7 @@
  * Desktop: tabs sit under the header and sheets are centered. Tokens come from theme.ts.
  */
 import {
-  ELEMENTS, ELEMENT_ORDER, ENEMIES, GEAR, PARTS, PART_ORDER, RARITIES, SKILLS, SKILL_ORDER, SLOTS, WEAPON_CLASSES,
+  ELEMENTS, ELEMENT_ORDER, ENEMIES, FAMILIES, FAMILY_ORDER, GEAR, PARTS, PART_ORDER, RARITIES, SKILLS, SKILL_ORDER, SLOTS, WEAPON_CLASSES,
   dropPool, gearById, gearForSlot,
   type AilmentType, type ElementType, type GearDef, type PartId, type SkillId, type SlotId, type WeaponType,
 } from './data';
@@ -30,7 +30,10 @@ export interface HubResult {
   drops: Drop[];
 }
 
-const SOURCE_NAMES: Record<string, string> = { fangmaw: 'Fangmaw', rockhide: 'Rockhide', venomtail: 'Venomtail', shared: 'Shared' };
+const SOURCE_NAMES: Record<string, string> = {
+  fangmaw: 'Fangmaw', stonehide: 'Stonehide', venomtail: 'Venomtail', sawclaw: 'Sawclaw',
+  cinderdrake: 'Cinderdrake', stormdrake: 'Stormdrake', shared: 'Shared',
+};
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'fight', label: 'Fight', icon: 'tab-fight' },
@@ -366,13 +369,14 @@ export class Hub {
   }
 
   private fightHtml(): string {
-    const cards = ENEMIES.map((e) => {
+    const card = (e: (typeof ENEMIES)[number]) => {
       const th = e.thresholds;
       const atk = e.attacks.map((a) => (CONFIG.attacks as Record<string, AttackConfig>)[a.id].name).join(' · ');
       const weak = ELEMENT_ORDER.filter((t) => e.elemMult[t] > 1)
         .map((t) => `<span class="ac-chip" style="color:${ELEMENTS[t].color};border-color:${ELEMENTS[t].color}">${ico(`el-${t}`)}Weak: ${ELEMENTS[t].name}</span>`).join('');
       const resist = ELEMENT_ORDER.filter((t) => e.elemMult[t] < 1).map((t) => ELEMENTS[t].name).join(', ');
       const wins = this.profile.wins[e.id] ?? 0;
+      const F = FAMILIES[e.family];
       return `
       <article class="hub-card hub-enemy">
         <div class="hub-enemy-top">
@@ -380,7 +384,7 @@ export class Hub {
           <div class="hub-enemy-head">
             <div class="hub-name">${e.name}</div>
             <div class="hub-sub">${e.title}</div>
-            <div class="hub-tags"><span class="ac-chip">${ico('stat-hp')}HP <b>${e.maxHp}</b></span>${wins ? `<span class="ac-chip">Wins <b>${wins}</b></span>` : ''}</div>
+            <div class="hub-tags"><span class="ac-chip" title="${F.name} family: ${F.desc}">${ico(F.icon)}${F.name}</span><span class="ac-chip">${ico('stat-hp')}HP <b>${e.maxHp}</b></span>${wins ? `<span class="ac-chip">Wins <b>${wins}</b></span>` : ''}</div>
           </div>
         </div>
         <p class="hub-note">${e.desc}</p>
@@ -396,8 +400,17 @@ export class Hub {
         </details>
         <button class="ac-btn primary hub-fight" data-act="fight" data-id="${e.id}">${ico('tab-fight')}Enter the arena</button>
       </article>`;
+    };
+    const groups = FAMILY_ORDER.map((id) => {
+      const F = FAMILIES[id];
+      const cards = ENEMIES.filter((e) => e.family === id).map(card).join('');
+      return `
+      <section class="hub-family">
+        <div class="hub-family-head">${ico(F.icon)}<span>${F.name}</span><em>${F.tagline}</em></div>
+        <div class="hub-grid">${cards}</div>
+      </section>`;
     }).join('');
-    return `${this.loadoutLine()}<div class="hub-grid">${cards}</div>`;
+    return `${this.loadoutLine()}${groups}`;
   }
 
   private forgeHtml(): string {
@@ -599,6 +612,11 @@ const CSS = `
 .hub-loadout i{font-style:normal;font-size:22px;color:var(--ac-brass)}
 
 .hub-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:var(--ac-s4)}
+.hub-family{margin-bottom:var(--ac-s5)}
+.hub-family-head{display:flex;align-items:center;gap:var(--ac-s2);margin:var(--ac-s5) 0 var(--ac-s3);font-family:var(--ac-display);font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--ac-brass-hi)}
+.hub-family-head .ico{font-size:24px;color:var(--ac-brass)}
+.hub-family-head em{font-style:italic;font-family:var(--ac-serif);font-weight:400;letter-spacing:0;text-transform:none;color:var(--ac-tx2);font-size:15px}
+.hub-family-head::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--ac-brass-dim),transparent)}
 .hub-enemy{display:flex;flex-direction:column;gap:var(--ac-s3)}
 .hub-enemy-top{display:flex;align-items:center;gap:var(--ac-s4)}
 .hub-enemy-head{min-width:0;flex:1}

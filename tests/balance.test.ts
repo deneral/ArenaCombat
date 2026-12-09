@@ -116,11 +116,15 @@ describe('weapon balance', () => {
 
 describe('upgrades', () => {
   test('every piece of gear has a material source', () => {
-    for (const g of GEAR) expect(['fangmaw', 'rockhide', 'venomtail', 'shared']).toContain(gearSource(g));
+    const sources = ['fangmaw', 'stonehide', 'venomtail', 'sawclaw', 'cinderdrake', 'stormdrake', 'shared'];
+    for (const g of GEAR) expect(sources).toContain(gearSource(g));
     expect(gearSource(GEAR.find((g) => g.id === 'iron_blade')!)).toBe('shared');
     expect(gearSource(GEAR.find((g) => g.id === 'flame_blade')!)).toBe('fangmaw');
-    expect(gearSource(GEAR.find((g) => g.id === 'golem_crusher')!)).toBe('rockhide');
+    expect(gearSource(GEAR.find((g) => g.id === 'granite_crusher')!)).toBe('stonehide');
     expect(gearSource(GEAR.find((g) => g.id === 'venom_fang')!)).toBe('venomtail');
+    expect(gearSource(GEAR.find((g) => g.id === 'sawclaw_fangs')!)).toBe('sawclaw');
+    expect(gearSource(GEAR.find((g) => g.id === 'cinderbreaker')!)).toBe('cinderdrake');
+    expect(gearSource(GEAR.find((g) => g.id === 'tempest_blade')!)).toBe('stormdrake');
   });
 
   test('every level is paid ONLY with materials from that piece\'s monster pool', () => {
@@ -197,20 +201,22 @@ describe('upgrades', () => {
 
 describe('monster timing and collision data', () => {
   const wind = (id: string) => (CONFIG.attacks as Record<string, { windup: number }>)[id].windup;
+  const avg = (e: string) => {
+    const d = ENEMIES.find((x) => x.id === e)!;
+    return d.attacks.reduce((a, x) => a + wind(x.id), 0) / d.attacks.length;
+  };
 
-  test('windups follow a colossus rhythm: the golem is slowest, the wolf quickest, nothing is a blink', () => {
-    const avg = (e: string) => {
-      const d = ENEMIES.find((x) => x.id === e)!;
-      return d.attacks.reduce((a, x) => a + wind(x.id), 0) / d.attacks.length;
-    };
-    expect(avg('rockhide')).toBeGreaterThan(avg('venomtail'));
-    expect(avg('venomtail')).toBeGreaterThan(avg('fangmaw'));
-    expect(avg('rockhide')).toBeGreaterThan(2.2);
+  test('windups follow a colossus rhythm: the bear is slowest, the wolf quickest, nothing is a blink', () => {
+    for (const e of ENEMIES.filter((x) => x.id !== 'stonehide')) expect(avg('stonehide')).toBeGreaterThan(avg(e.id));
+    for (const e of ENEMIES.filter((x) => x.id !== 'fangmaw')) expect(avg('fangmaw')).toBeLessThan(avg(e.id));
+    expect(avg('stonehide')).toBeGreaterThan(2.1);
     for (const id of Object.keys(CONFIG.attacks)) {
       const a = (CONFIG.attacks as Record<string, { windup: number; chain?: { windup: number } }>)[id];
       expect(a.windup, id).toBeGreaterThanOrEqual(0.6); // even chained follow-ups are readable
     }
-    for (const id of ['hammer', 'slam', 'boulder']) expect(wind(id)).toBeGreaterThanOrEqual(2.3);
+    // the bear's committed moves telegraph for ages; the mantis's quickest cut still reads
+    for (const id of ['slam', 'charge']) expect(wind(id)).toBeGreaterThanOrEqual(2.0);
+    expect(wind('shear')).toBeGreaterThanOrEqual(0.6);
   });
 
   test('circleGap measures to the nearest surface and returns the push-out normal', () => {

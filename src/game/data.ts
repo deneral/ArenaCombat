@@ -130,7 +130,8 @@ export function rarityDef(r: Rarity) {
 }
 
 /** 'shared' materials can drop from every monster. */
-export type MaterialSource = 'fangmaw' | 'rockhide' | 'venomtail' | 'shared';
+export type MaterialSource =
+  | 'fangmaw' | 'stonehide' | 'venomtail' | 'sawclaw' | 'cinderdrake' | 'stormdrake' | 'shared';
 
 export interface PartDef {
   id: string;
@@ -148,18 +149,36 @@ const RAW: [string, string, string, Rarity, MaterialSource][] = [
   ['alpha_claw', 'Alpha Claw', 'Curved like a sickle.', 'rare', 'fangmaw'],
   ['packlord_mane', 'Packlord Mane', 'Bristles with static.', 'epic', 'fangmaw'],
   ['moonfang_crystal', 'Moonfang Crystal', 'A fang that glows under moonlight.', 'legendary', 'fangmaw'],
-  // Rockhide Golem
-  ['rubble_chunk', 'Rubble Chunk', 'Crumbling stone.', 'common', 'rockhide'],
-  ['granite_plate', 'Granite Plate', 'Dense, heavy slab.', 'uncommon', 'rockhide'],
-  ['core_shard', 'Core Shard', 'Hums with stored energy.', 'rare', 'rockhide'],
-  ['magma_heart', 'Magma Heart', 'Warm to the touch, forever.', 'epic', 'rockhide'],
-  ['ancient_runestone', 'Ancient Runestone', 'Carved by something older than the arena.', 'legendary', 'rockhide'],
+  // Stonehide (granite bear)
+  ['rubble_chunk', 'Rubble Chunk', 'Crumbling stone shaken out of its plates.', 'common', 'stonehide'],
+  ['granite_plate', 'Granite Plate', 'A slab grown from its own hide.', 'uncommon', 'stonehide'],
+  ['core_shard', 'Core Shard', 'Hums with stored energy.', 'rare', 'stonehide'],
+  ['magma_heart', 'Magma Heart', 'Warm to the touch, forever.', 'epic', 'stonehide'],
+  ['ancient_runestone', 'Ancient Runestone', 'Carved by something older than the arena.', 'legendary', 'stonehide'],
   // Venomtail Scorpion
   ['chitin_scrap', 'Chitin Scrap', 'Glossy, brittle shell.', 'common', 'venomtail'],
   ['venom_sac', 'Venom Sac', 'Do not puncture.', 'uncommon', 'venomtail'],
   ['stinger_tip', 'Stinger Tip', 'Hollow and needle-sharp.', 'rare', 'venomtail'],
   ['obsidian_carapace', 'Obsidian Carapace', 'Black glass-like armor.', 'epic', 'venomtail'],
   ['deathstalker_stinger', 'Deathstalker Stinger', 'One drop is enough.', 'legendary', 'venomtail'],
+  // Sawclaw (razor mantis)
+  ['serrated_chitin', 'Serrated Chitin', 'Saw-edged shell plates.', 'common', 'sawclaw'],
+  ['razor_limb', 'Razor Limb', 'A scythe that never dulls.', 'uncommon', 'sawclaw'],
+  ['wing_case', 'Wing Case', 'Bends light into green fire.', 'rare', 'sawclaw'],
+  ['storm_antenna', 'Storm Antenna', 'Hums before the thunder does.', 'epic', 'sawclaw'],
+  ['tempest_scythe', 'Tempest Scythe', 'One clean cut, edge to edge.', 'legendary', 'sawclaw'],
+  // Cinderdrake (ember drake)
+  ['ash_scale', 'Ash Scale', 'Grey flake of ember-hide.', 'common', 'cinderdrake'],
+  ['ember_fang', 'Ember Fang', 'Still warm hours later.', 'uncommon', 'cinderdrake'],
+  ['flame_gland', 'Flame Gland', 'Where the fire is kept.', 'rare', 'cinderdrake'],
+  ['molten_crown', 'Molten Crown', 'A head crest run to slag.', 'epic', 'cinderdrake'],
+  ['eternal_ember', 'Eternal Ember', 'It has never gone out.', 'legendary', 'cinderdrake'],
+  // Stormdrake (thunder drake)
+  ['storm_scale', 'Storm Scale', 'Holds a charge for days.', 'common', 'stormdrake'],
+  ['arc_fang', 'Arc Fang', 'Teeth like spark gaps.', 'uncommon', 'stormdrake'],
+  ['fulgur_spine', 'Fulgur Spine', 'Lightning turned to glass.', 'rare', 'stormdrake'],
+  ['thunder_gland', 'Thunder Gland', 'Still crackling.', 'epic', 'stormdrake'],
+  ['tempest_crown', 'Tempest Crown', 'The storm, tamed and crowned.', 'legendary', 'stormdrake'],
   // Shared (any monster)
   ['iron_scrap', 'Iron Scrap', 'Salvage from the arena floor.', 'common', 'shared'],
   ['beast_sinew', 'Beast Sinew', 'Strong, elastic cord.', 'uncommon', 'shared'],
@@ -188,6 +207,52 @@ export function dropPool(monsterId: string, rarity: Rarity): { part: PartId; wei
   return out;
 }
 
+// ---------------------------------------------------------------- families
+
+/**
+ * The three monster families. A FAMILY is one rig (bone structure), one animation set and one combat
+ * rhythm; a SPECIES is stats, weaknesses, drops, colors and a shape overlay on those same bones.
+ * Exactly two species per family — see tests/bestiary.test.ts.
+ */
+export type MonsterFamily = 'beast' | 'insect' | 'drake';
+
+export interface FamilyDef {
+  id: MonsterFamily;
+  name: string;
+  tagline: string;
+  desc: string;
+  /** Shared skeleton: the same bones every species of the family moves. */
+  bones: string[];
+  /** Shared animation clips: driven by the enemy state machine, same for both species. */
+  anims: string[];
+  icon: string;
+}
+
+export const FAMILIES: Record<MonsterFamily, FamilyDef> = {
+  beast: {
+    id: 'beast', name: 'Beasts', tagline: 'Committed lunges, readable tells',
+    desc: 'Low quadrupeds that gallop and circle. Every attack is a committed dash at where you stood when the red glow fired — dodge sideways, punish the recovery.',
+    bones: ['spine (chest + rear)', 'four two-jointed legs', 'neck', 'head + jaw', 'tail'],
+    anims: ['gallop', 'circle-strafe', 'lunge bite', 'pouncing leap', 'claw rend', 'rear-up slam', 'charge rush', 'collapse'],
+    icon: 'family-beast',
+  },
+  insect: {
+    id: 'insect', name: 'Insects', tagline: 'Chitin reach, alien rhythms',
+    desc: 'Wide segmented arthropods on splayed legs. They keep a longer preferred range than beasts, strike with jointed forelimbs or a curling tail, and reposition constantly.',
+    bones: ['segmented body (head + thorax + abdomen)', 'eight two-jointed legs', 'fore-limb pair', 'rear tail chain', 'mandible jaw'],
+    anims: ['skitter', 'circle-strafe', 'fore-limb strike', 'leaping pounce', 'tail lunge', 'burrow ambush', 'whirling spin', 'sag'],
+    icon: 'family-insect',
+  },
+  drake: {
+    id: 'drake', name: 'Drakes', tagline: 'Winged duelists, elemental spit',
+    desc: 'Bipedal wyverns on digitigrade legs, all neck, tail and wing. They rear up to spit a glob at where you were, sweep with the tail, and leap to close distance.',
+    bones: ['pelvis', 'two digitigrade legs', 'spine + chest', 'three-part neck', 'horned head + jaw', 'wing pair (arm + fingers + membrane)', 'tail chain'],
+    anims: ['stalk', 'circle-strafe', 'leaping bite', 'tail sweep', 'rearing spit', 'wing flare', 'sag', 'collapse'],
+    icon: 'family-drake',
+  },
+};
+export const FAMILY_ORDER: MonsterFamily[] = ['beast', 'insect', 'drake'];
+
 // ---------------------------------------------------------------- enemies
 
 export interface AiProfile {
@@ -203,14 +268,13 @@ export interface AiProfile {
   retreatRange: number;
 }
 
-export type ModelId = 'wolf' | 'golem' | 'scorpion';
-
 export interface EnemyDef {
   id: string;
   name: string;
   title: string;
   desc: string;
-  model: ModelId;
+  /** One of the three families: which rig (bone structure + animation set) this species moves. */
+  family: MonsterFamily;
   color: number; // main body tint
   glow: number; // telegraph / crack glow tint
   radius: number; // body radius (hit + collision)
@@ -230,7 +294,7 @@ export interface EnemyDef {
   rolls: number;
   /**
    * Collision body: circles in the monster's local frame (x right, z forward, metres). The visible model is not a
-   * circle (a wolf's head sticks out, a golem's arms are wide), so melee reach, the player's dash-in and push-out
+   * circle (a wolf's head sticks out, a drake's tail sweeps wide), so melee reach, the player's dash-in and push-out
    * all use the nearest SURFACE of these circles instead of one radius around the center.
    */
   body: { x: number; z: number; r: number }[];
@@ -239,10 +303,11 @@ export interface EnemyDef {
 }
 
 export const ENEMIES: EnemyDef[] = [
+  // ================= BEASTS — quadruped rig: gallop, circle, lunge
   {
-    id: 'fangmaw', name: 'Fangmaw', title: 'Dire Wolf',
+    id: 'fangmaw', name: 'Fangmaw', title: 'Dire Wolf', family: 'beast',
     desc: 'Fast pack hunter. Circles you, then pounces or shreds with two-hit claw combos. Fragile.',
-    model: 'wolf', color: 0x4a423b, glow: 0xff3a18, radius: 0.8,
+    color: 0x4a423b, glow: 0xff3a18, radius: 0.8,
     maxHp: 100, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
     thresholds: { poison: 70, paralysis: 110, stagger: 65 },
     elemMult: { fire: 1.5, water: 1, thunder: 0.7 },
@@ -253,22 +318,23 @@ export const ENEMIES: EnemyDef[] = [
     gait: { stride: 1.9, fullSpeed: 3.2 },
   },
   {
-    id: 'rockhide', name: 'Rockhide', title: 'Stone Golem',
-    desc: 'Towering and slow. Every blow is huge. Hurls boulders at where you stand when you keep your distance.',
-    model: 'golem', color: 0x6b6a66, glow: 0xff6a20, radius: 1.05,
+    id: 'stonehide', name: 'Stonehide', title: 'Granite Bear', family: 'beast',
+    desc: 'A bear grown plates of granite. Slow and enormous: mauls, rears up to slam, and charges like a rockslide. Break its posture or drown it.',
+    color: 0x5d554c, glow: 0xff6a20, radius: 1.05,
     maxHp: 240, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
     thresholds: { poison: 150, paralysis: 160, stagger: 230 },
     elemMult: { fire: 0.6, water: 1.5, thunder: 1 },
-    attacks: [{ id: 'hammer', weight: 1.2 }, { id: 'slam', weight: 1 }, { id: 'boulder', weight: 1.3 }],
-    ai: { moveSpeed: 2.0, strafeSpeed: 0.7, preferredMin: 2.6, preferredMax: 5.5, observeMin: 0.5, observeMax: 1.1, pause: 1.0, strafeBias: 0.25, retreatRange: 0 },
+    attacks: [{ id: 'maul', weight: 1.2 }, { id: 'slam', weight: 1 }, { id: 'charge', weight: 1.3 }],
+    ai: { moveSpeed: 2.2, strafeSpeed: 0.9, preferredMin: 2.6, preferredMax: 5.5, observeMin: 0.5, observeMax: 1.1, pause: 1.0, strafeBias: 0.25, retreatRange: 0 },
     rolls: 4,
-    body: [{ x: 0, z: 0.1, r: 0.92 }, { x: -1.3, z: 0.15, r: 0.45 }, { x: 1.3, z: 0.15, r: 0.45 }],
+    body: [{ x: 0, z: 1.35, r: 0.6 }, { x: 0, z: 0.45, r: 0.75 }, { x: 0, z: -0.35, r: 0.72 }, { x: 0, z: -0.95, r: 0.5 }],
     gait: { stride: 3.0, fullSpeed: 1.4 },
   },
+  // ================= INSECTS — arthropod rig: skitter, fore-limb strikes, tail
   {
-    id: 'venomtail', name: 'Venomtail', title: 'Giant Scorpion',
+    id: 'venomtail', name: 'Venomtail', title: 'Giant Scorpion', family: 'insect',
     desc: 'Keeps its distance and strikes with a long tail lunge. Burrows, then erupts where you were standing.',
-    model: 'scorpion', color: 0x2c3a2a, glow: 0xb6ff3a, radius: 0.85,
+    color: 0x2c3a2a, glow: 0xb6ff3a, radius: 0.85,
     maxHp: 150, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
     thresholds: { poison: 220, paralysis: 85, stagger: 110 },
     elemMult: { fire: 1, water: 0.7, thunder: 1.5 },
@@ -277,6 +343,46 @@ export const ENEMIES: EnemyDef[] = [
     rolls: 3,
     body: [{ x: 0, z: 0, r: 0.85 }, { x: 0, z: 1.3, r: 0.6 }, { x: -0.7, z: 2.1, r: 0.45 }, { x: 0.7, z: 2.1, r: 0.45 }, { x: 0, z: -1.1, r: 0.65 }],
     gait: { stride: 1.6, fullSpeed: 2.2 },
+  },
+  {
+    id: 'sawclaw', name: 'Sawclaw', title: 'Razor Mantis', family: 'insect',
+    desc: 'Bladed forelimbs and glassy wing cases. The fastest thing in the arena: it leaps, shears twice, and whirls its scythes if you hug its legs.',
+    color: 0x52803d, glow: 0xd83a3a, radius: 0.7,
+    maxHp: 120, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    thresholds: { poison: 130, paralysis: 80, stagger: 150 },
+    elemMult: { fire: 1, water: 0.65, thunder: 1.55 },
+    attacks: [{ id: 'shear', weight: 1.2 }, { id: 'pounce', weight: 1 }, { id: 'whirl', weight: 0.9 }],
+    ai: { moveSpeed: 5.0, strafeSpeed: 4.5, preferredMin: 3.0, preferredMax: 5.8, observeMin: 0.2, observeMax: 0.6, pause: 0.5, strafeBias: 0.85, retreatRange: 0 },
+    rolls: 3,
+    body: [{ x: 0, z: 2.0, r: 0.55 }, { x: 0, z: 0.3, r: 0.88 }, { x: 0, z: -1.45, r: 0.45 }],
+    gait: { stride: 1.5, fullSpeed: 3.4 },
+  },
+  // ================= DRAKES — bipedal wyvern rig: stalk, sweep, rearing spit
+  {
+    id: 'cinderdrake', name: 'Cinderdrake', title: 'Ember Drake', family: 'drake',
+    desc: 'Young wyvern with a furnace for a chest. Swoops in, sweeps with its tail, and spits burning globs where you were standing.',
+    color: 0x8a3a24, glow: 0xff7a3c, radius: 0.95,
+    maxHp: 190, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    thresholds: { poison: 60, paralysis: 130, stagger: 200 },
+    elemMult: { fire: 0.55, water: 1.6, thunder: 1 },
+    attacks: [{ id: 'pounce', weight: 1.1 }, { id: 'sweep', weight: 1 }, { id: 'ember_spit', weight: 1.2 }],
+    ai: { moveSpeed: 3.4, strafeSpeed: 3.0, preferredMin: 3.4, preferredMax: 6.2, observeMin: 0.4, observeMax: 0.9, pause: 0.8, strafeBias: 0.75, retreatRange: 0 },
+    rolls: 3,
+    body: [{ x: 0, z: 0.35, r: 0.7 }, { x: 0, z: -0.55, r: 0.62 }, { x: 0, z: -1.45, r: 0.42 }, { x: 0, z: -2.55, r: 0.35 }],
+    gait: { stride: 2.4, fullSpeed: 2.0 },
+  },
+  {
+    id: 'stormdrake', name: 'Stormdrake', title: 'Thunder Drake', family: 'drake',
+    desc: 'Wiry wyvern, all sparks and spines. Faster and flimsier than its ember cousin; its arc bolts land where you were a blink ago.',
+    color: 0x32405c, glow: 0xffe14a, radius: 0.9,
+    maxHp: 170, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    thresholds: { poison: 150, paralysis: 120, stagger: 90 },
+    elemMult: { fire: 1.55, water: 1, thunder: 0.65 },
+    attacks: [{ id: 'pounce', weight: 1.2 }, { id: 'sweep', weight: 1 }, { id: 'spark_spit', weight: 1.2 }],
+    ai: { moveSpeed: 4.4, strafeSpeed: 3.8, preferredMin: 3.4, preferredMax: 6.4, observeMin: 0.3, observeMax: 0.8, pause: 0.65, strafeBias: 0.85, retreatRange: 0 },
+    rolls: 3,
+    body: [{ x: 0, z: 0.35, r: 0.64 }, { x: 0, z: -0.55, r: 0.56 }, { x: 0, z: -1.45, r: 0.38 }, { x: 0, z: -2.55, r: 0.32 }],
+    gait: { stride: 2.2, fullSpeed: 2.4 },
   },
 ];
 
@@ -532,7 +638,7 @@ const armorSets: ArmorSet[] = [
     },
   },
   {
-    key: 'rockhide', name: 'Rockhide', common: 'rubble_chunk', uncommon: 'granite_plate', rare: 'core_shard',
+    key: 'stonehide', name: 'Stonehide', common: 'rubble_chunk', uncommon: 'granite_plate', rare: 'core_shard',
     desc: 'Bulwark: stagger, health and defense.',
     skills: {
       helm: { stagger_up: 1, health_boost: 1 },
@@ -553,6 +659,42 @@ const armorSets: ArmorSet[] = [
       legs: { paralysis_up: 1, evade_extender: 1 },
       boots: { evade_extender: 1 },
       arms: { toxin_dmg: 1, attack_up: 1 },
+    },
+  },
+  {
+    key: 'sawclaw', name: 'Sawclaw', common: 'serrated_chitin', uncommon: 'razor_limb', rare: 'wing_case',
+    desc: 'Duelist: counters, paralysis and evasion.',
+    skills: {
+      helm: { counter_boost: 1, paralysis_up: 1 },
+      shoulders: { attack_up: 1, counter_boost: 1 },
+      chest: { counter_boost: 2, paralysis_up: 1, evade_extender: 1 },
+      legs: { evade_extender: 1, paralysis_up: 1 },
+      boots: { evade_extender: 2 },
+      arms: { attack_up: 1, evade_extender: 1 },
+    },
+  },
+  {
+    key: 'cinderdrake', name: 'Cinderdrake', common: 'ash_scale', uncommon: 'ember_fang', rare: 'flame_gland',
+    desc: 'Pyromancer: element and attack, tempered by health.',
+    skills: {
+      helm: { element_up: 1, attack_up: 1 },
+      shoulders: { element_up: 1, health_boost: 1 },
+      chest: { element_up: 2, attack_up: 2, health_boost: 1 },
+      legs: { element_up: 1, defense_up: 1 },
+      boots: { health_boost: 1, defense_up: 1 },
+      arms: { attack_up: 1, element_up: 1 },
+    },
+  },
+  {
+    key: 'stormdrake', name: 'Stormdrake', common: 'storm_scale', uncommon: 'arc_fang', rare: 'fulgur_spine',
+    desc: 'Tempest: evasion and elemental strikes.',
+    skills: {
+      helm: { evade_extender: 1, element_up: 1 },
+      shoulders: { evade_extender: 1, attack_up: 1 },
+      chest: { evade_extender: 2, element_up: 2, counter_boost: 1 },
+      legs: { element_up: 1, evade_extender: 1 },
+      boots: { evade_extender: 1, defense_up: 1 },
+      arms: { attack_up: 1, element_up: 1 },
     },
   },
 ];
@@ -588,43 +730,49 @@ export const GEAR: GearDef[] = [
   // ======== SWORDS & SHIELDS (balanced duelist; hold to guard, parry into Riposte)
   W('iron_blade', 'Iron Blade', 'Standard issue blade and buckler.', 'sword', 10, {}, {}),
   W('venom_fang', 'Venom Fang', 'Bathed in scorpion venom.', 'sword', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 2, stinger_tip: 1 }),
-  W('storm_sabre', 'Storm Sabre', 'Charged with a golem core.', 'sword', 9, { status: { type: 'paralysis', value: 28 } }, { core_shard: 1, granite_plate: 2, arcane_dust: 1 }),
+  W('storm_sabre', 'Storm Sabre', 'A core shard crackles inside the hilt.', 'sword', 9, { status: { type: 'paralysis', value: 28 } }, { core_shard: 1, granite_plate: 2, arcane_dust: 1 }),
   W('flame_blade', 'Flame Blade', 'Quenched in wolf blood, burns anyway.', 'sword', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, alpha_claw: 1 }),
   W('tide_saber', 'Tide Saber', 'Cold and fluid.', 'sword', 10, { element: { type: 'water', value: 14 } }, { arcane_dust: 2, beast_sinew: 2, iron_scrap: 2 }),
   W('thunder_edge', 'Thunder Edge', 'Crackles on contact.', 'sword', 10, { element: { type: 'thunder', value: 14 } }, { core_shard: 2, granite_plate: 2, beast_sinew: 1 }),
   W('deathstalker_blade', 'Deathstalker Blade', 'Legendary venom blade. Poison builds in two hits.', 'sword', 12, { status: { type: 'poison', value: 60 } }, { deathstalker_stinger: 1, obsidian_carapace: 2, venom_sac: 4 }),
+  W('tempest_blade', 'Tempest Blade', 'A Stormdrake fang set in brass.', 'sword', 10, { element: { type: 'thunder', value: 14 } }, { fulgur_spine: 1, arc_fang: 2, storm_scale: 3 }),
 
   // ======== DAGGERS (fast 4-hit combo, short reach)
   W('hunter_daggers', "Hunter's Daggers", 'Light twin blades. Fast and plain.', 'dagger', 10, {}, { wolf_pelt: 3, iron_scrap: 2 }),
   W('viper_fangs', 'Viper Fangs', 'Every cut leaves venom behind.', 'dagger', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 2, sharp_fang: 2, stinger_tip: 1 }),
   W('ember_claws', 'Ember Claws', 'Glowing alpha claws, lashed to the grip.', 'dagger', 10, { element: { type: 'fire', value: 14 } }, { alpha_claw: 2, sharp_fang: 3, wolf_pelt: 2 }),
   W('moonfang_daggers', 'Moonfang Daggers', 'Legendary. Lightning dances along the edge.', 'dagger', 12, { element: { type: 'thunder', value: 22 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
+  W('sawclaw_fangs', 'Sawclaw Fangs', 'Mantis scythes ground to twin daggers.', 'dagger', 9, { status: { type: 'paralysis', value: 28 } }, { razor_limb: 2, serrated_chitin: 3, wing_case: 1 }),
 
   // ======== GREAT SWORDS (slow, tap = swing, hold = charge)
   W('ironbound_greatsword', 'Ironbound Greatsword', 'Slab of iron on a long grip.', 'greatsword', 10, {}, { rubble_chunk: 4, iron_scrap: 3, granite_plate: 1 }),
-  W('golem_crusher', 'Golem Crusher', 'Crushing weight. Breaks posture.', 'greatsword', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, core_shard: 2, rubble_chunk: 4 }),
+  W('granite_crusher', 'Granite Crusher', 'Crushing weight. Breaks posture.', 'greatsword', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, core_shard: 2, rubble_chunk: 4 }),
+  W('cinderbreaker', 'Cinderbreaker', 'Forged around a drake crest.', 'greatsword', 10, { element: { type: 'fire', value: 18 } }, { molten_crown: 1, flame_gland: 2, ash_scale: 4 }),
   W('magma_greatsword', 'Magma Greatsword', 'Still molten at the core.', 'greatsword', 10, { element: { type: 'fire', value: 18 } }, { magma_heart: 1, core_shard: 2, granite_plate: 3 }),
   W('tidebreaker', 'Tidebreaker', 'Heavy as a wave.', 'greatsword', 10, { element: { type: 'water', value: 18 } }, { arcane_dust: 3, wyrm_scale: 1, granite_plate: 3 }),
 
   // ======== SPEARS (long reach, one precise poke; perfect dodges become Counter-Thrusts)
   W('sentinel_pike', 'Sentinel Pike', 'Honest wall pike. Poke from safety.', 'spear', 10, {}, { iron_scrap: 3, beast_sinew: 2 }),
   W('venom_barb', 'Venom Barb', 'A scorpion stinger lashed to a haft.', 'spear', 9, { status: { type: 'poison', value: 30 } }, { stinger_tip: 2, venom_sac: 3, chitin_scrap: 2 }),
-  W('storm_lance', 'Storm Lance', 'A golem core crackles down its shaft.', 'spear', 9, { status: { type: 'paralysis', value: 28 } }, { core_shard: 2, granite_plate: 2, rubble_chunk: 3 }),
+  W('storm_lance', 'Storm Lance', 'A core shard crackles down its shaft.', 'spear', 9, { status: { type: 'paralysis', value: 28 } }, { core_shard: 2, granite_plate: 2, rubble_chunk: 3 }),
   W('ember_pike', 'Ember Pike', 'Its leaf-shaped head never cools.', 'spear', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, alpha_claw: 1 }),
   W('tide_pike', 'Tide Pike', 'Water runs along the fuller.', 'spear', 10, { element: { type: 'water', value: 14 } }, { arcane_dust: 2, beast_sinew: 2, iron_scrap: 2 }),
+  W('stormcutter', 'Stormcutter', 'Cuts the air with every thrust.', 'spear', 10, { element: { type: 'thunder', value: 14 } }, { arc_fang: 2, storm_scale: 3, serrated_chitin: 2 }),
 
   // ======== CHAIN WHIPS (4.4m lash; every third hit snares the monster's legs)
   W('coil_snapper', 'Coil Snapper', 'Plain braided lash with a steel barb.', 'whip', 10, {}, { beast_sinew: 3, iron_scrap: 2 }),
   W('fanglash', 'Fanglash', 'Wolf fangs sewn along the lash.', 'whip', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 3, wolf_pelt: 3, alpha_claw: 1 }),
   W('scorpion_cord', 'Scorpion Cord', 'Drips venom from the sac in the grip.', 'whip', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 3, stinger_tip: 1 }),
-  W('stonebreaker', 'Stonebreaker', 'A golem fist on a chain. Trips anything.', 'whip', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, rubble_chunk: 3, core_shard: 2 }),
+  W('stonebreaker', 'Stonebreaker', 'A granite fist on a chain. Trips anything.', 'whip', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, rubble_chunk: 3, core_shard: 2 }),
   W('thunderlash', 'Thunderlash', 'Legendary storm lash. The crack echoes for miles.', 'whip', 12, { element: { type: 'thunder', value: 22 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
+  W('tide_lash', 'Tide Lash', 'Wet, heavy, endless.', 'whip', 10, { element: { type: 'water', value: 18 } }, { wyrm_scale: 1, arcane_dust: 2, beast_sinew: 3 }),
 
   // ======== LONGBOWS (ranged; tap = quick shot, hold = draw, Deadeye rewards distance)
   W('hunters_bow', "Hunter's Bow", 'Honest yew. Snap shots all day.', 'bow', 10, {}, { wolf_pelt: 3, beast_sinew: 2, iron_scrap: 1 }),
   W('ember_bow', 'Ember Bow', 'Limbs of charred heartwood.', 'bow', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, arcane_dust: 2 }),
-  W('storm_bow', 'Storm Bow', 'A golem core powers every shot.', 'bow', 10, { element: { type: 'thunder', value: 18 } }, { magma_heart: 1, core_shard: 3, granite_plate: 3 }),
+  W('storm_bow', 'Storm Bow', 'A core shard powers every shot.', 'bow', 10, { element: { type: 'thunder', value: 18 } }, { magma_heart: 1, core_shard: 3, granite_plate: 3 }),
   W('stingbow', 'Stingbow', 'Paralysis venom on every arrowhead.', 'bow', 9, { status: { type: 'paralysis', value: 28 } }, { venom_sac: 4, chitin_scrap: 3, stinger_tip: 2 }),
+  W('mist_bow', 'Mist Bow', 'Arrows leave a fading fog.', 'bow', 10, { element: { type: 'water', value: 14 } }, { wing_case: 2, arcane_dust: 2, beast_sinew: 2 }),
 
   // ======== ARMOR (skills only)
   ...armor,

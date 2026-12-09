@@ -52,9 +52,9 @@ Procedural and capsule-only (`src/game/player-anim.ts`, tuned in `CONFIG.anim`).
 - **GitHub Pages**: every asset URL goes through `BASE_PATH` (`NEXT_PUBLIC_BASE_PATH`), so the site works at `https://user.github.io/repo/`.
 
 ## Combat systems
-- **Collision**: each monster has a body made of circles (`EnemyDef.body`) that matches its model (a wolf's head, a golem's arms). Melee reach, the player's dash-in and lunge, and push-out all use the nearest SURFACE (`Enemy.bodyGap`), so the capsule can never end up inside a monster. The dev hitbox view draws the circles in cyan.
+- **Collision**: each monster has a body made of circles (`EnemyDef.body`) that matches its model (a wolf's head, a drake's tail, a mantis's outstretched scythes). Melee reach, the player's dash-in and lunge, and push-out all use the nearest SURFACE (`Enemy.bodyGap`), so the capsule can never end up inside a monster. The dev hitbox view draws the circles in cyan.
 - **Walking**: the gait phase advances with distance travelled (`stride` / `fullSpeed` per monster), so feet never skate. Circling monsters turn into their direction of travel (up to ~45 degrees off the player); attacks re-aim from there.
-- **Windups** follow a colossus rhythm: wolf ~0.85-1.3s, scorpion ~1.05-2.1s, golem ~2.3-2.7s. The glow, ground telegraph, creature pose and the HUD windup bar all run on the same timer.
+- **Windups** follow a colossus rhythm (wolf ~0.85-1.3s, mantis ~0.62-1.9s, scorpion ~1.05-2.1s, drakes ~1.3-1.8s, bear ~1.9-2.7s). The glow, ground telegraph, creature pose and the HUD windup bar all run on the same timer.
 - **Dodge cancel** (`WeaponClass.dodgeCancel`): daggers and the longbow cancel their recovery freely, the whip after 70%, the spear after 65%, the sword & shield the last 60% of its recovery, the great sword only the last 40%. Never during active frames. A cancelled finished swing still counts for the combo; a cancelled wind-up does not. The combo timer freezes while you dodge.
 
 ## Weapon mechanics and HUD
@@ -77,6 +77,21 @@ The dev panel has "Max gear Lv 20".
 
 ## Weapons
 `src/game/weapons.ts` builds every weapon from three.js primitives: blade weapons (sword, twin daggers, great sword) from one `BladeSpec`, plus a round buckler on the sword's off hand, a long spear, a chain whip and a longbow. The capsule stays bare; the weapons float at its hands and follow lean, tumble and squash without being distorted (`placeWeapon`). Blades, spear heads, whip barbs and bow limbs take the tint of the weapon's element or ailment. Hand poses live next to the body poses in `player-anim.ts` (a spit through the ball while rolling, whirling daggers, great sword rear-up and slam, the shield planted while guarding, the spear's lunge, the whip crack), and the dev panel's clip viewer previews them with whichever weapon you have equipped. Longbow arrows (`buildArrow`) fly as projectiles from where you stand — aim locks at release, exactly like the monsters' own attacks.
+
+## Monsters
+`src/game/creatures.ts` builds the three monster **families**, each a bone structure + animation set shared by exactly two **species** (`tests/bestiary.test.ts` locks the structure):
+
+| Family | Bone structure | Shared clips | Species | Drops line |
+| --- | --- | --- | --- |
+| **Beasts** | low quadruped: spine, 4 two-jointed legs, neck, head + jaw, tail | gallop, circle-strafe, lunge bite, pouncing leap, claw rend, rear-up slam, charge rush | **Fangmaw** (Dire Wolf — fast skirmisher, snap / pounce / rend) · **Stonehide** (Granite Bear — heavy tank, maul / slam / charge) | pelt/fang/claw/mane/moonfang · rubble/granite/core/magma/runestone |
+| **Insects** | segmented arthropod: head + thorax + abdomen, 8 legs, fore-limb pair, rear tail chain, jaw | skitter, circle-strafe, fore-limb strike, leaping pounce, tail lunge, burrow ambush, whirling spin | **Venomtail** (Giant Scorpion — kiter, pinch / stinger / burrow) · **Sawclaw** (Razor Mantis — fastest, shear / pounce / whirl) | chitin/venom/stinger/obsidian/deathstalker · serrated/razor/wing-case/antenna/scythe |
+| **Drakes** | bipedal wyvern: pelvis, 2 digitigrade legs, 3-part neck, horned head, wing pair (arm + fingers + membrane), tail chain | stalk, circle-strafe, leaping bite, tail sweep, rearing spit, wing flare | **Cinderdrake** (Ember Drake — furnace chest, pounce / sweep / ember spit) · **Stormdrake** (Thunder Drake — spiny sprinter, pounce / sweep / arc bolt) | ash/ember/flame/molten/eternal · storm/arc/fulgur/thunder/tempest |
+
+A species is the same family rig plus a **shape overlay** (bear head + granite plates, mantis scythes + wing cases + antennae, drake crest fins or lightning spines), its own **colors**, and its own procedural **skin texture** (64x64 DataTexture: fur, cracked stone, chitin bands, mantid sheen, scale scallops, storm streaks).
+
+**Balance**: every element is the weakness of exactly two species and the resistance of exactly two (water breaks the heavyweights — bear + ember drake; thunder hunts chitin — scorpion + mantis; fire is mixed — wolf + thunder drake). Each ailment is the *designed counter* of exactly two species (their clearly lowest threshold): poison — Stonehide + Cinderdrake, paralysis — Venomtail + Sawclaw, stagger — Fangmaw + Stormdrake. Every species pressures a stationary player within 25% of the same rate (`pressure` in `tests/bestiary.test.ts`), each family pairs a sprinter with an anchor, and windups follow a colossus rhythm (bear 1.9–2.7s, scorpion 1.05–2.1s, drakes 1.3–1.8s, mantis 0.62–1.9s, wolf 0.85–1.3s).
+
+Drops feed the forge: every species owns a five-material line (one per rarity), plus a shared pool; three new armor sets (Sawclaw, Cinderdrake, Stormdrake) and six new weapons were added to spend them. The golem was retired; the Stonehide bear inherited its material line.
 
 ## Run locally
 Requires **Node.js >= 22.13** (Node 24 recommended). `npm test` runs jsdom + vitest, which need a modern Node — older versions (Node 20, or 22.x below 22.13) crash when starting the test workers.

@@ -378,7 +378,7 @@ describe('monsters', () => {
   };
 
   test('windup progress follows the config timer exactly (what the glow, telegraph and pose all use)', () => {
-    for (const [id, atk] of [['rockhide', 'hammer'], ['fangmaw', 'pounce'], ['venomtail', 'stinger']] as const) {
+    for (const [id, atk] of [['stonehide', 'maul'], ['fangmaw', 'pounce'], ['venomtail', 'stinger'], ['sawclaw', 'shear'], ['cinderdrake', 'sweep'], ['stormdrake', 'spark_spit']] as const) {
       const e = makeEnemy(id);
       const player = new THREE.Vector3(0, 0, 3);
       e.forceAttack(atk, player);
@@ -438,9 +438,9 @@ describe('monsters', () => {
   });
 
   test('monsters stand still without skating: no gait while attacking', () => {
-    const e = makeEnemy('rockhide');
+    const e = makeEnemy('stonehide');
     const player = new THREE.Vector3(0, 0, 3);
-    e.forceAttack('hammer', player);
+    e.forceAttack('slam', player);
     const phase = e.gaitPhase;
     for (let t = 0; t < 1; t += DT) e.update(DT, player);
     expect(e.gaitPhase - phase).toBeLessThan(0.5);

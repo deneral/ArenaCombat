@@ -7,7 +7,7 @@ import { circleGap } from '../src/game/combat-math';
 describe('monster collision bodies', () => {
   for (const e of ENEMIES) {
     test(`${e.id}: body circles cover the visible model footprint`, () => {
-      const rig = buildRig(e.model, e.color, e.glow);
+      const rig = buildRig(e);
       rig.root.updateMatrixWorld(true);
       // only geometry that reaches the ground can be bumped into (the scorpion's tail arches 4m overhead)
       const box = new THREE.Box3();

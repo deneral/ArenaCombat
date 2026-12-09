@@ -21,7 +21,7 @@ export const WEAPON_DAMAGE_PER_LEVEL = 0.05;
 export const WEAPON_FX_PER_LEVEL = 0.05;
 export const ARMOR_MILESTONES = [5, 10, 15, 20] as const;
 
-const SOURCES: MaterialSource[] = ['fangmaw', 'rockhide', 'venomtail'];
+const SOURCES: MaterialSource[] = ['fangmaw', 'stonehide', 'venomtail', 'sawclaw', 'cinderdrake', 'stormdrake'];
 
 /** The monster whose materials pay for this piece's upgrades ('shared' = starter / mixed gear). */
 export function gearSource(g: GearDef): MaterialSource {
@@ -90,8 +90,11 @@ export function weaponStatsAt(g: GearDef, level: number): WeaponStats {
 
 const THEME: Record<MaterialSource, SkillId[]> = {
   fangmaw: ['counter_boost', 'evade_extender', 'element_up', 'attack_up', 'defense_up'],
-  rockhide: ['defense_up', 'health_boost', 'stagger_up', 'counter_boost', 'attack_up'],
+  stonehide: ['defense_up', 'health_boost', 'stagger_up', 'counter_boost', 'attack_up'],
   venomtail: ['toxin_dmg', 'poison_up', 'paralysis_up', 'evade_extender', 'attack_up'],
+  sawclaw: ['counter_boost', 'paralysis_up', 'evade_extender', 'attack_up', 'poison_up'],
+  cinderdrake: ['element_up', 'attack_up', 'health_boost', 'defense_up', 'evade_extender'],
+  stormdrake: ['evade_extender', 'element_up', 'paralysis_up', 'attack_up', 'counter_boost'],
   shared: ['attack_up', 'health_boost', 'defense_up', 'evade_extender', 'counter_boost'],
 };
 

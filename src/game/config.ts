@@ -154,9 +154,9 @@ export const CONFIG = {
 
   /** Attack library — each monster picks from this by id (see EnemyDef.attacks in data.ts). */
   attacks: {
-    // WINDUPS follow a colossus rhythm: the bigger the monster, the longer and more readable the telegraph
-    // (wolf ~0.85-1.3s, scorpion ~1.05-2.1s, golem ~2.3-2.7s). The red glow, the ground telegraph and the
-    // creature's wind-up pose all run on exactly this timer.
+    // WINDUPS follow a colossus rhythm: the heavier the species, the longer and more readable the telegraph
+    // (wolf ~0.85-1.3s, mantis ~0.78-1.9s, scorpion ~1.05-2.1s, drakes ~1.3-1.8s, bear ~1.9-2.7s). The red glow,
+    // the ground telegraph and the creature's wind-up pose all run on exactly this timer.
     // ---- Fangmaw (wolf): fast, short windups
     snap: {
       name: 'Snap', windup: 0.85, active: 0.12, recovery: 0.55, damage: 9, range: 2.7, arcSpanDeg: 85,
@@ -175,24 +175,25 @@ export const CONFIG = {
       name: 'Rending Claws II', windup: 0.6, active: 0.14, recovery: 0.95, damage: 12, range: 3.1, arcSpanDeg: 150,
       telegraph: 'arc', hitbox: 'arc', selectable: false, minRange: 0, maxRange: 4,
     },
-    // ---- Rockhide Golem: huge, slow, brutal
-    hammer: {
-      name: 'Hammer Fist', windup: 2.3, active: 0.2, recovery: 1.35, damage: 24, range: 4.3, arcSpanDeg: 110,
-      telegraph: 'arc', hitbox: 'arc', chain: { to: 'backhand', chance: 0.3, windup: 1.2 }, minRange: 0, maxRange: 5.2,
+    // ---- Stonehide (bear): heavy paws, rear-up slam, rockslide charge
+    maul: {
+      name: 'Mauling Paws', windup: 1.9, active: 0.18, recovery: 1.3, damage: 24, range: 3.7, arcSpanDeg: 110,
+      telegraph: 'arc', hitbox: 'arc', chain: { to: 'rake', chance: 0.35, windup: 1.0 }, minRange: 0, maxRange: 4.6,
     },
-    backhand: {
-      name: 'Backhand', windup: 1.2, active: 0.18, recovery: 1.7, damage: 18, range: 3.9, arcSpanDeg: 180,
-      telegraph: 'arc', hitbox: 'arc', selectable: false, minRange: 0, maxRange: 5,
+    rake: {
+      name: 'Raking Claws', windup: 1.0, active: 0.16, recovery: 1.5, damage: 18, range: 3.4, arcSpanDeg: 180,
+      telegraph: 'arc', hitbox: 'arc', selectable: false, minRange: 0, maxRange: 4.4,
     },
     slam: {
       name: 'Ground Slam', windup: 2.7, active: 0.2, recovery: 1.8, damage: 26, range: 4.7,
       telegraph: 'circle', hitbox: 'circle', minRange: 0, maxRange: 5.6,
     },
-    boulder: {
-      name: 'Boulder Toss', windup: 2.5, active: 0.22, recovery: 1.3, damage: 20, range: 2.4,
-      telegraph: 'circle', hitbox: 'circle', center: 'target', minRange: 4.5, maxRange: 14,
+    charge: {
+      name: 'Rockslide Charge', windup: 2.2, active: 0.55, recovery: 1.7, damage: 22, range: 1.1,
+      telegraph: 'line', hitbox: 'line', lungeSpeed: 13, lungeMaxDistance: 11, dashToTarget: true,
+      minRange: 3.8, maxRange: 12.5,
     },
-    // ---- Venomtail Scorpion: reach and ambush
+    // ---- Venomtail (scorpion): reach and ambush
     pinch: {
       name: 'Claw Pinch', windup: 1.05, active: 0.12, recovery: 0.8, damage: 11, range: 3.3, arcSpanDeg: 100,
       telegraph: 'arc', hitbox: 'arc', minRange: 0, maxRange: 3.9,
@@ -205,6 +206,32 @@ export const CONFIG = {
     burrow: {
       name: 'Burrow Ambush', windup: 2.1, active: 0.22, recovery: 1.2, damage: 18, range: 2.7,
       telegraph: 'circle', hitbox: 'circle', center: 'target', burrow: true, minRange: 4, maxRange: 13,
+    },
+    // ---- Sawclaw (mantis): blade-limb duelist
+    shear: {
+      name: 'Shearing Scythes', windup: 0.78, active: 0.12, recovery: 0.5, damage: 10, range: 2.95, arcSpanDeg: 115,
+      telegraph: 'arc', hitbox: 'arc', chain: { to: 'shear_b', chance: 0.8, windup: 0.55 }, minRange: 0, maxRange: 3.6,
+    },
+    shear_b: {
+      name: 'Shearing Scythes II', windup: 0.62, active: 0.14, recovery: 0.9, damage: 13, range: 3.15, arcSpanDeg: 150,
+      telegraph: 'arc', hitbox: 'arc', selectable: false, minRange: 0, maxRange: 4,
+    },
+    whirl: {
+      name: 'Scythe Whirl', windup: 1.9, active: 0.32, recovery: 1.0, damage: 15, range: 3.0,
+      telegraph: 'circle', hitbox: 'circle', minRange: 0, maxRange: 3.5,
+    },
+    // ---- Drakes: tail sweep, leaping bite, rearing elemental spit
+    sweep: {
+      name: 'Tail Sweep', windup: 1.35, active: 0.22, recovery: 0.95, damage: 14, range: 3.9, arcSpanDeg: 210,
+      telegraph: 'arc', hitbox: 'arc', minRange: 0, maxRange: 4.8,
+    },
+    ember_spit: {
+      name: 'Ember Spit', windup: 1.8, active: 0.22, recovery: 1.15, damage: 17, range: 2.2,
+      telegraph: 'circle', hitbox: 'circle', center: 'target', minRange: 4.2, maxRange: 14,
+    },
+    spark_spit: {
+      name: 'Arc Bolt', windup: 1.45, active: 0.18, recovery: 0.9, damage: 14, range: 1.9,
+      telegraph: 'circle', hitbox: 'circle', center: 'target', minRange: 3.8, maxRange: 13,
     },
   } satisfies Record<string, AttackConfig>,
 

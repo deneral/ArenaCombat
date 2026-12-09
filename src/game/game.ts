@@ -43,7 +43,7 @@ export class Game {
   private hud: Hud;
   private hub: Hub;
   profile = new Profile();
-  private currentEnemyId = 'sentinel';
+  private currentEnemyId = 'fangmaw';
   private pendingResult: HubResult | null = null;
   private dbg: DebugOverlay;
   // dev panel state

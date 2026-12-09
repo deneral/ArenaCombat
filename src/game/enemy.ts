@@ -120,19 +120,19 @@ export class Enemy {
     private audio: AudioEngine,
     private simNow: () => number
   ) {
-    this.rig = buildRig('wolf', 0x4a423b, 0xff3a18);
+    this.rig = buildRig(ENEMIES[0]);
     this.group.add(this.rig.root);
     scene.add(this.group);
   }
 
-  /** Apply an enemy definition: stats + a fresh model. Call before reset(). */
+  /** Apply an enemy definition: stats + a fresh model (family rig + species overlay). Call before reset(). */
   configure(def: EnemyDef): void {
     this.def = def;
     this.maxHp = def.maxHp;
     this.radius = def.radius;
     this.group.remove(this.rig.root);
     this.rig.dispose();
-    this.rig = buildRig(def.model, def.color, def.glow);
+    this.rig = buildRig(def);
     this.group.add(this.rig.root);
     this.lastAttacks = [];
   }
