@@ -10,6 +10,7 @@
  * Built once, mutated cheaply every frame. All colors / sizes come from theme.ts tokens.
  */
 import { installTheme } from './theme';
+import type { WeaponHudState } from './player';
 
 export interface HudOptions {
   onMenu?: () => void;
@@ -26,8 +27,14 @@ export class Hud {
   private enemyName: HTMLElement;
   private statusRow: HTMLElement;
   private warnEl: HTMLElement;
-  private chargeEl: HTMLElement;
-  private chargeFill: HTMLElement;
+  private warnName: HTMLElement;
+  private warnBar: HTMLElement;
+  private wName: HTMLElement;
+  private wNote: HTMLElement;
+  private wBody: HTMLElement;
+  private wKind = '';
+  private wEls: Record<string, HTMLElement | HTMLElement[]> = {};
+  private wCache = '';
   private hitLabel: HTMLElement;
   private hitLabelTimer = 0;
   private warnCache = '';
@@ -64,7 +71,7 @@ export class Hud {
           <span class="hud-hp ac-num" data-ehp></span>
         </div>
         <div class="ac-bar hud-ebar"><i></i></div>
-        <div class="hud-warn" data-warn></div>
+        <div class="hud-warn" data-warn><span data-warn-name></span><i data-warn-bar></i></div>
       </div>
       <div class="hud-hitlabel" data-hitlabel></div>
       <div class="hud-perfect" data-perfect>PERFECT</div>
@@ -73,7 +80,7 @@ export class Hud {
           <svg viewBox="0 0 36 36" class="hud-ring"><circle class="bg" cx="18" cy="18" r="15.5"/><circle class="fg" cx="18" cy="18" r="15.5"/></svg>
           <span>COUNTER</span>
         </div>
-        <div class="hud-charge" data-charge><i></i></div>
+        <div class="hud-weapon" data-weapon><div class="hud-wlabel"><span class="ac-label" data-wname></span><span class="hud-wnote" data-wnote></span></div><div class="hud-wbody" data-wbody></div></div>
         <div class="hud-prow"><span class="ac-label">HP</span><span class="hud-hp ac-num" data-php></span></div>
         <div class="ac-bar hud-pbar"><i></i></div>
       </div>
@@ -97,8 +104,11 @@ export class Hud {
     this.enemyName = this.q('[data-ename]');
     this.statusRow = this.q('[data-status]');
     this.warnEl = this.q('[data-warn]');
-    this.chargeEl = this.q('[data-charge]');
-    this.chargeFill = this.q('[data-charge] i');
+    this.warnName = this.q('[data-warn-name]');
+    this.warnBar = this.q('[data-warn-bar]');
+    this.wName = this.q('[data-wname]');
+    this.wNote = this.q('[data-wnote]');
+    this.wBody = this.q('[data-wbody]');
     this.hitLabel = this.q('[data-hitlabel]');
     this.perfectPopup = this.q('[data-perfect]');
     this.counterChip = this.q('[data-counter]');
@@ -132,24 +142,76 @@ export class Hud {
     this.hints.classList.add('on');
   }
 
-  /** Name of the attack being wound up (shown under the enemy bar), or null. */
-  setWarning(name: string | null): void {
+  /** Name of the attack being wound up + how far the wind-up is (0..1), shown under the enemy bar. */
+  setWarning(name: string | null, progress = 0): void {
     const txt = name ? name.toUpperCase() : '';
-    if (txt === this.warnCache) return;
-    this.warnCache = txt;
-    this.warnEl.textContent = txt;
-    this.warnEl.classList.toggle('on', !!name);
+    if (txt !== this.warnCache) {
+      this.warnCache = txt;
+      this.warnName.textContent = txt;
+      this.warnEl.classList.toggle('on', !!name);
+    }
+    if (name) this.warnBar.style.transform = `scaleX(${Math.max(0, Math.min(1, progress))})`;
   }
 
-  /** Great sword charge bar: p 0..1, or -1 to hide. level: -1 none, 0 charged, 1 max. */
-  setCharge(p: number, level: number): void {
-    if (p < 0) {
-      this.chargeEl.classList.remove('on');
-      return;
+  /**
+   * The widget for the equipped weapon's mechanic:
+   *   flow    sword: diamonds that fill as hits land; pulses gold at full Flow
+   *   chain   daggers: 4 hit pips + dodge stacks + a window bar that survives dodges
+   *   temper  great sword: charge bar with level ticks and a shrinking sweet spot at max charge
+   */
+  setWeaponHud(w: WeaponHudState): void {
+    if (this.wKind !== w.kind) this.buildWeaponWidget(w);
+    const cls = (el: HTMLElement | HTMLElement[], on: boolean, c = 'on') => (Array.isArray(el) ? el : [el]).forEach((e) => e.classList.toggle(c, on));
+    if (w.kind === 'flow') {
+      (this.wEls.pips as HTMLElement[]).forEach((e, i) => e.classList.toggle('on', i < w.pips));
+      cls(this.wBody, w.ready, 'ready');
+      (this.wEls.decay as HTMLElement).style.transform = `scaleX(${w.decay})`;
+      this.wNote.textContent = w.ready ? 'STRIKE READY' : '';
+    } else if (w.kind === 'chain') {
+      (this.wEls.pips as HTMLElement[]).forEach((e, i) => e.classList.toggle('on', i < w.hits));
+      (this.wEls.stacks as HTMLElement[]).forEach((e, i) => e.classList.toggle('on', i < w.stacks));
+      cls(this.wBody, w.live, 'live');
+      (this.wEls.window as HTMLElement).style.transform = `scaleX(${w.window})`;
+      this.wNote.textContent = w.bonus > 0 ? `+${Math.round(w.bonus * 100)}% DMG` : '';
+    } else {
+      const bar = this.wEls.fill as HTMLElement;
+      const key = `${w.charge.toFixed(2)}|${w.level}|${w.sweet.toFixed(2)}`;
+      if (key !== this.wCache) {
+        this.wCache = key;
+        bar.style.transform = `scaleX(${Math.max(0, w.charge)})`;
+        bar.style.background = w.level >= 1 ? '#ff3a18' : w.level === 0 ? 'var(--ac-orange)' : 'var(--ac-amber)';
+        cls(this.wBody, w.charge >= 0, 'live');
+        cls(this.wBody, w.sweet >= 0, 'sweet');
+        (this.wEls.sweet as HTMLElement).style.opacity = w.sweet >= 0 ? String(0.35 + 0.65 * w.sweet) : '0';
+        this.wNote.textContent = w.sweet >= 0 ? 'RELEASE!' : w.level === 0 ? 'CHARGED' : '';
+      }
     }
-    this.chargeEl.classList.add('on');
-    this.chargeFill.style.transform = `scaleX(${p})`;
-    this.chargeFill.style.background = level >= 1 ? '#ff3a18' : level === 0 ? 'var(--ac-orange)' : 'var(--ac-amber)';
+  }
+
+  private buildWeaponWidget(w: WeaponHudState): void {
+    this.wKind = w.kind;
+    this.wCache = '';
+    this.wName.textContent = w.name.toUpperCase();
+    this.wNote.textContent = '';
+    this.wEls = {};
+    const mk = (n: number, c: string) => Array.from({ length: n }, () => `<i class="${c}"></i>`).join('');
+    if (w.kind === 'flow') {
+      this.wBody.className = 'hud-wbody flow';
+      this.wBody.innerHTML = `<div class="row">${mk(w.max, 'dia')}</div><div class="hud-wline"><i data-w="decay"></i></div>`;
+      this.wEls.pips = [...this.wBody.querySelectorAll('.dia')] as HTMLElement[];
+      this.wEls.decay = this.wBody.querySelector('[data-w="decay"]') as HTMLElement;
+    } else if (w.kind === 'chain') {
+      this.wBody.className = 'hud-wbody chain';
+      this.wBody.innerHTML = `<div class="row">${mk(w.steps, 'pip')}<span class="gap"></span>${mk(w.maxStacks, 'stk')}</div><div class="hud-wline"><i data-w="window"></i></div>`;
+      this.wEls.pips = [...this.wBody.querySelectorAll('.pip')] as HTMLElement[];
+      this.wEls.stacks = [...this.wBody.querySelectorAll('.stk')] as HTMLElement[];
+      this.wEls.window = this.wBody.querySelector('[data-w="window"]') as HTMLElement;
+    } else {
+      this.wBody.className = 'hud-wbody temper';
+      this.wBody.innerHTML = `<div class="hud-wbar"><i data-w="fill"></i><b data-w="sweet"></b>${w.ticks.map((t) => `<u style="left:${t * 100}%"></u>`).join('')}</div>`;
+      this.wEls.fill = this.wBody.querySelector('[data-w="fill"]') as HTMLElement;
+      this.wEls.sweet = this.wBody.querySelector('[data-w="sweet"]') as HTMLElement;
+    }
   }
 
   showHitLabel(text: string): void {
@@ -261,16 +323,39 @@ const CSS = `
 .hud-chip i{width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 6px currentColor}
 .hud-chip.poison{color:var(--ac-green)}
 .hud-chip.para{color:var(--ac-yellow)}
-.hud-warn{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:8px;padding:3px 12px;border-radius:var(--ac-r-pill);background:var(--ac-ember-dim);border:1px solid var(--ac-ember);color:var(--ac-ember-hi);font-size:var(--ac-fs-label);font-weight:900;letter-spacing:.24em;white-space:nowrap;opacity:0;transition:opacity .1s}
-.hud-warn.on{opacity:1;animation:hudwarn .3s infinite alternate}
-@keyframes hudwarn{from{transform:translateX(-50%) scale(1)}to{transform:translateX(-50%) scale(1.06)}}
+.hud-warn{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:8px;padding:3px 12px 6px;overflow:hidden;border-radius:var(--ac-r-pill);background:var(--ac-ember-dim);border:1px solid var(--ac-ember);color:var(--ac-ember-hi);font-size:var(--ac-fs-label);font-weight:900;letter-spacing:.24em;white-space:nowrap;opacity:0;transition:opacity .1s}
+.hud-warn i{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--ac-ember-hi);transform-origin:left center;transform:scaleX(0)}
+.hud-warn.on{opacity:1}
 
 .hud-player{position:absolute;bottom:calc(var(--ac-s5) + var(--ac-safe-b));left:50%;transform:translateX(-50%);width:min(300px,56vw)}
 .hud-prow{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px}
 .hud-pbar{height:8px;background:rgba(10,12,18,.7);box-shadow:0 0 0 1px var(--ac-line-strong)}
-.hud-charge{height:4px;margin-bottom:8px;border-radius:var(--ac-r-pill);background:rgba(10,12,18,.7);overflow:hidden;position:relative;opacity:0;transition:opacity .1s}
-.hud-charge.on{opacity:1}
-.hud-charge i{position:absolute;inset:0;transform-origin:left center;transform:scaleX(0)}
+.hud-weapon{margin-bottom:10px}
+.hud-wlabel{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:5px}
+.hud-wlabel .ac-label{color:var(--ac-brass)}
+.hud-wnote{font:800 var(--ac-fs-label)/1 var(--ac-font);letter-spacing:.16em;color:var(--ac-amber);white-space:nowrap}
+.hud-wbody .row{display:flex;align-items:center;gap:6px}
+.hud-wbody .gap{width:10px}
+.hud-wline{height:2px;margin-top:6px;background:rgba(255,255,255,.1);border-radius:2px;overflow:hidden;position:relative}
+.hud-wline i{position:absolute;inset:0;background:var(--ac-brass-hi);transform-origin:left center;transform:scaleX(0)}
+/* sword: Flow diamonds */
+.hud-wbody .dia{width:16px;height:16px;transform:rotate(45deg) scale(.72);border:1px solid var(--ac-brass);background:rgba(8,6,5,.7);transition:background .1s,box-shadow .1s}
+.hud-wbody .dia.on{background:var(--ac-brass-hi);box-shadow:0 0 8px rgba(227,194,126,.6)}
+.hud-wbody.ready .dia.on{animation:hudflow .5s infinite alternate;background:#fff3c8}
+@keyframes hudflow{from{box-shadow:0 0 6px rgba(255,220,140,.5)}to{box-shadow:0 0 16px rgba(255,220,140,1)}}
+/* daggers: chain pips + evasion stacks */
+.hud-wbody .pip{width:24px;height:6px;border-radius:2px;background:rgba(255,255,255,.12);transition:background .08s}
+.hud-wbody .pip.on{background:var(--ac-tx0)}
+.hud-wbody .pip:nth-of-type(4).on{background:var(--ac-ember-hi)}
+.hud-wbody .stk{width:9px;height:9px;transform:rotate(45deg);border:1px solid var(--ac-cyan);background:transparent}
+.hud-wbody .stk.on{background:var(--ac-cyan);box-shadow:0 0 8px rgba(54,224,216,.7)}
+.hud-wbody.chain:not(.live) .hud-wline i{transform:scaleX(0)!important}
+/* great sword: charge bar */
+.hud-wbar{position:relative;height:8px;border-radius:var(--ac-r-pill);background:rgba(10,8,6,.75);box-shadow:0 0 0 1px var(--ac-line-strong);overflow:hidden}
+.hud-wbar i{position:absolute;inset:0;transform-origin:left center;transform:scaleX(0)}
+.hud-wbar u{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:rgba(255,255,255,.55)}
+.hud-wbar b{position:absolute;top:0;bottom:0;right:0;width:22%;background:rgba(255,255,255,.35);opacity:0;border-left:1px solid #fff}
+.hud-wbody.temper:not(.live) .hud-wbar{opacity:.55}
 .hud-counter{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);margin-bottom:var(--ac-s3);display:flex;align-items:center;gap:var(--ac-s2);opacity:0;transition:opacity .12s;background:rgba(8,16,18,.72);border:1px solid var(--ac-cyan);border-radius:var(--ac-r-pill);padding:3px 12px 3px 5px;font-size:var(--ac-fs-label);font-weight:800;letter-spacing:.2em;color:var(--ac-cyan);white-space:nowrap}
 .hud-counter.on{opacity:1}
 .hud-ring{width:22px;height:22px;transform:rotate(-90deg)}

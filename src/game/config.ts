@@ -147,53 +147,56 @@ export const CONFIG = {
 
   /** Attack library — each monster picks from this by id (see EnemyDef.attacks in data.ts). */
   attacks: {
+    // WINDUPS follow a colossus rhythm: the bigger the monster, the longer and more readable the telegraph
+    // (wolf ~0.85-1.3s, scorpion ~1.05-2.1s, golem ~2.3-2.7s). The red glow, the ground telegraph and the
+    // creature's wind-up pose all run on exactly this timer.
     // ---- Fangmaw (wolf): fast, short windups
     snap: {
-      name: 'Snap', windup: 0.5, active: 0.12, recovery: 0.55, damage: 9, range: 2.7, arcSpanDeg: 85,
+      name: 'Snap', windup: 0.85, active: 0.12, recovery: 0.55, damage: 9, range: 2.7, arcSpanDeg: 85,
       telegraph: 'arc', hitbox: 'arc', minRange: 0, maxRange: 3.4,
     },
     pounce: {
-      name: 'Pounce', windup: 0.8, active: 0.4, recovery: 1.0, damage: 14, range: 1.0,
+      name: 'Pounce', windup: 1.3, active: 0.4, recovery: 1.0, damage: 14, range: 1.0,
       telegraph: 'line', hitbox: 'line', lungeSpeed: 19, lungeMaxDistance: 8.5, dashToTarget: true,
       minRange: 3.8, maxRange: 11,
     },
     rend: {
-      name: 'Rending Claws', windup: 0.55, active: 0.12, recovery: 0.4, damage: 8, range: 2.9, arcSpanDeg: 130,
-      telegraph: 'arc', hitbox: 'arc', chain: { to: 'rend_b', chance: 0.85, windup: 0.34 }, minRange: 0, maxRange: 3.4,
+      name: 'Rending Claws', windup: 0.95, active: 0.12, recovery: 0.4, damage: 8, range: 2.9, arcSpanDeg: 130,
+      telegraph: 'arc', hitbox: 'arc', chain: { to: 'rend_b', chance: 0.85, windup: 0.6 }, minRange: 0, maxRange: 3.4,
     },
     rend_b: {
-      name: 'Rending Claws II', windup: 0.34, active: 0.14, recovery: 0.95, damage: 12, range: 3.1, arcSpanDeg: 150,
+      name: 'Rending Claws II', windup: 0.6, active: 0.14, recovery: 0.95, damage: 12, range: 3.1, arcSpanDeg: 150,
       telegraph: 'arc', hitbox: 'arc', selectable: false, minRange: 0, maxRange: 4,
     },
     // ---- Rockhide Golem: huge, slow, brutal
     hammer: {
-      name: 'Hammer Fist', windup: 1.3, active: 0.2, recovery: 1.35, damage: 24, range: 4.3, arcSpanDeg: 110,
-      telegraph: 'arc', hitbox: 'arc', chain: { to: 'backhand', chance: 0.3, windup: 0.75 }, minRange: 0, maxRange: 5.2,
+      name: 'Hammer Fist', windup: 2.3, active: 0.2, recovery: 1.35, damage: 24, range: 4.3, arcSpanDeg: 110,
+      telegraph: 'arc', hitbox: 'arc', chain: { to: 'backhand', chance: 0.3, windup: 1.2 }, minRange: 0, maxRange: 5.2,
     },
     backhand: {
-      name: 'Backhand', windup: 0.75, active: 0.18, recovery: 1.7, damage: 18, range: 3.9, arcSpanDeg: 180,
+      name: 'Backhand', windup: 1.2, active: 0.18, recovery: 1.7, damage: 18, range: 3.9, arcSpanDeg: 180,
       telegraph: 'arc', hitbox: 'arc', selectable: false, minRange: 0, maxRange: 5,
     },
     slam: {
-      name: 'Ground Slam', windup: 1.5, active: 0.2, recovery: 1.8, damage: 26, range: 4.7,
+      name: 'Ground Slam', windup: 2.7, active: 0.2, recovery: 1.8, damage: 26, range: 4.7,
       telegraph: 'circle', hitbox: 'circle', minRange: 0, maxRange: 5.6,
     },
     boulder: {
-      name: 'Boulder Toss', windup: 1.55, active: 0.22, recovery: 1.3, damage: 20, range: 2.4,
+      name: 'Boulder Toss', windup: 2.5, active: 0.22, recovery: 1.3, damage: 20, range: 2.4,
       telegraph: 'circle', hitbox: 'circle', center: 'target', minRange: 4.5, maxRange: 14,
     },
     // ---- Venomtail Scorpion: reach and ambush
     pinch: {
-      name: 'Claw Pinch', windup: 0.6, active: 0.12, recovery: 0.8, damage: 11, range: 3.3, arcSpanDeg: 100,
+      name: 'Claw Pinch', windup: 1.05, active: 0.12, recovery: 0.8, damage: 11, range: 3.3, arcSpanDeg: 100,
       telegraph: 'arc', hitbox: 'arc', minRange: 0, maxRange: 3.9,
     },
     stinger: {
-      name: 'Tail Stinger', windup: 0.85, active: 0.25, recovery: 1.15, damage: 15, range: 0.75,
+      name: 'Tail Stinger', windup: 1.5, active: 0.25, recovery: 1.15, damage: 15, range: 0.75,
       telegraph: 'line', hitbox: 'line', lungeSpeed: 24, lungeMaxDistance: 3.4, dashToTarget: true, tipOffset: 0.9,
       minRange: 1.5, maxRange: 6.4,
     },
     burrow: {
-      name: 'Burrow Ambush', windup: 1.25, active: 0.22, recovery: 1.2, damage: 18, range: 2.7,
+      name: 'Burrow Ambush', windup: 2.1, active: 0.22, recovery: 1.2, damage: 18, range: 2.7,
       telegraph: 'circle', hitbox: 'circle', center: 'target', burrow: true, minRange: 4, maxRange: 13,
     },
   } satisfies Record<string, AttackConfig>,

@@ -27,7 +27,7 @@ import { DebugOverlay, type DevAction, type DevFlag, type DevHost } from './debu
 import type { DodgeKey } from './player';
 import type { WeaponType } from './data';
 import { installTheme } from './theme';
-import { meleeInRange, pointInArc, pointInLunge, pointInCircle } from './combat-math';
+import { pointInArc, pointInLunge, pointInCircle } from './combat-math';
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -276,7 +276,7 @@ export class Game {
       this.player.beginHold();
     }
     const pa = this.player.attackPhase;
-    this.player.update(dt, this.enemy.pos, this.enemy.radius);
+    this.player.update(dt, this.enemy.pos, this.enemy.radius, (x, z) => this.enemy.bodyGap(x, z));
     const idleEnemy = this.enemy.state === 'idle' || this.enemy.state === 'position';
     if (!(this.devFlags.freeze && idleEnemy)) {
       this.enemy.update(dt, this.player.pos, {
@@ -331,7 +331,8 @@ export class Game {
     const H = this.player.currentHit;
     if (this.roundState !== 'fighting') return;
     if (this.player.attackPhase === 'active' && !this.player.attackHasHit && !this.enemy.dead && !this.enemy.burrowed) {
-      const inRange = meleeInRange(this.player.pos.x, this.player.pos.z, this.enemy.pos.x, this.enemy.pos.z, H.range, this.enemy.radius);
+      // reach is measured to the monster's nearest body surface (a wolf's head counts, its center does not)
+      const inRange = this.enemy.bodyGap(this.player.pos.x, this.player.pos.z).gap <= H.range;
       if (inRange) {
         this.player.attackHasHit = true;
         const countered = this.counterT > 0;
@@ -464,6 +465,7 @@ export class Game {
     // reward
     this.perfectCount++;
     this.lastPerfectAt = this.simTime;
+    this.player.perfectDodged();
     this.enemy.addStagger(PD.staggerGain); // small stagger from a perfect dodge
     this.counterT = PD.counterWindow;
     this.player.setCounterGlow(true);
@@ -474,23 +476,20 @@ export class Game {
   //  AUX SYSTEMS
   // ================================================================
 
-  /** Keep capsules from interpenetrating (except during lunge — hitbox rules). */
+  /**
+   * The player is never inside the monster: anything closer than the capsule radius to its nearest body surface is
+   * pushed out (except while the monster itself is lunging through, or burrowed). The monster is not pushed.
+   */
   private separateBodies(): void {
     if (this.enemy.dead || this.player.dead) return;
     if (this.enemy.burrowed) return;
     if (this.enemy.state === 'active' && this.enemy.attackDef?.hitbox === 'line') return;
-    const dx = this.enemy.pos.x - this.player.pos.x;
-    const dz = this.enemy.pos.z - this.player.pos.z;
-    const d = Math.hypot(dx, dz);
-    const minD = this.enemy.radius + CONFIG.player.radius + 0.18;
-    if (d < minD && d > 0.0001) {
-      const push = (minD - d) / 2;
-      const nx = dx / d;
-      const nz = dz / d;
-      this.player.pos.x -= nx * push;
-      this.player.pos.z -= nz * push;
-      this.enemy.pos.x += nx * push;
-      this.enemy.pos.z += nz * push;
+    const p = this.player.pos;
+    const g = this.enemy.bodyGap(p.x, p.z);
+    const min = CONFIG.player.radius + 0.1;
+    if (g.gap < min) {
+      p.x += g.nx * (min - g.gap);
+      p.z += g.nz * (min - g.gap);
     }
   }
 
@@ -584,9 +583,8 @@ export class Game {
       this.enemy.state === 'paralyzed' ? Math.max(0, CONFIG.ailments.paralysis.duration - this.enemy.paralysisT) : 0
     );
     const e = this.enemy;
-    this.hud.setWarning(e.state === 'windup' && e.attackDef ? e.attackDef.name : null);
-    const ch = this.player.weaponClass.charge;
-    this.hud.setCharge(ch && this.player.attackPhase === 'charge' ? Math.min(1, this.player.chargeT / ch.levels[ch.levels.length - 1].time) : -1, this.player.chargeLevel);
+    this.hud.setWarning(e.state === 'windup' && e.attackDef ? e.attackDef.name : null, e.windupProgress);
+    this.hud.setWeaponHud(this.player.weaponHud);
     this.hud.setCounter(this.counterT > 0 ? this.counterT / CONFIG.perfectDodge.counterWindow : -1);
   }
 
@@ -610,7 +608,8 @@ export class Game {
       this.player.pos,
       this.player.group.rotation.y,
       this.enemy.pos,
-      this.player.currentHit.range + this.enemy.radius
+      this.player.currentHit.range, // reach is measured from the player to the nearest body surface
+      this.enemy.bodyCircles()
     );
   }
 
@@ -722,6 +721,7 @@ export class Game {
       case 'unlockAll': this.profile.unlockAll(); this.hub.refresh(); return;
       case 'give10': this.profile.giveAll(10); this.hub.refresh(); return;
       case 'give99': this.profile.giveAll(99); this.hub.refresh(); return;
+      case 'maxLevels': this.profile.maxLevels(); this.hub.refresh(); return;
       case 'resetSave': this.profile.reset(); this.hub.refresh(); return;
       case 'enemy': if (arg) this.startFight(arg); return;
       case 'restart': this.resetRound(false); return;

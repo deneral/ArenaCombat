@@ -18,7 +18,9 @@ export interface RigPose {
   windupP: number; // 0..1 during windup
   activeP: number; // 0..1 during active
   recoverP: number; // 0..1 during recovery
-  moving: number; // 0..1 repositioning speed fraction
+  moving: number; // 0..1 leg swing amplitude while walking
+  /** Walk cycle phase in radians, advanced by distance travelled (so feet follow the ground speed). */
+  gait: number;
   burrowP: number; // 0..1 how far underground (scorpion burrow)
   /** Telegraph glow strength (0 = none .. ~2.4) and its color. */
   glow: number;
@@ -246,11 +248,10 @@ function buildWolf(color: number, glow: number): Rig {
       tail.rotation.z = Math.sin(p.t * (idle ? 3 : 8)) * (0.25 + p.moving * 0.2);
 
       // gait
-      const speed = 5 + p.moving * 9;
       legs.forEach((l, i) => {
         const front = i < 2;
-        let a = Math.sin(p.t * speed + l.phase) * 0.8 * p.moving;
-        let b = Math.max(0, Math.sin(p.t * speed + l.phase + 1.2)) * 0.7 * p.moving;
+        let a = Math.sin(p.gait + l.phase) * 0.8 * p.moving;
+        let b = Math.max(0, Math.sin(p.gait + l.phase + 1.2)) * 0.7 * p.moving;
         // poses override the gait
         if (cur.stretch > 0.01) { a = front ? -1.0 * cur.stretch : 0.9 * cur.stretch; b = 0.2 * cur.stretch; }
         if (front && cur.swipe !== 0 && i === 1) { a = -1.1 * Math.abs(cur.swipe) + cur.swipe * 0.3; b = 0.9 * Math.abs(cur.swipe); }
@@ -411,7 +412,7 @@ function buildGolem(color: number, glow: number): Rig {
       cur.elR = damp(cur.elR, eR, p.dt, 11);
       cur.twist = damp(cur.twist, twist, p.dt, 10);
 
-      const stomp = Math.sin(p.t * 3.4);
+      const stomp = Math.sin(p.gait);
       cur.bob = damp(cur.bob, Math.abs(stomp) * 0.12 * p.moving, p.dt, 16);
       hips.position.y = 2.0 + cur.rise - cur.bob + (idle ? Math.sin(p.t * 1.4) * 0.025 : 0);
       torso.rotation.x = cur.lean;
@@ -424,7 +425,7 @@ function buildGolem(color: number, glow: number): Rig {
       arms[0].sh.rotation.z = 0.12;
       arms[1].sh.rotation.z = -0.12;
       legs.forEach((l) => {
-        const a = Math.sin(p.t * 3.4 + l.phase) * 0.55 * p.moving;
+        const a = Math.sin(p.gait + l.phase) * 0.55 * p.moving;
         l.hip.rotation.x = damp(l.hip.rotation.x, a - cur.rise * 0.2, p.dt, 14);
         l.knee.rotation.x = damp(l.knee.rotation.x, Math.max(0, -a) * 0.9 + cur.lean * 0.4, p.dt, 14);
       });
@@ -625,10 +626,9 @@ function buildScorpion(color: number, glow: number): Rig {
         c.jaw.rotation.z = c.side * cur.jaw * 1.3;
       });
 
-      const gait = 7 + p.moving * 6;
       legs.forEach((l) => {
-        const a = Math.sin(p.t * gait + l.phase) * 0.4 * p.moving;
-        const lift = Math.max(0, Math.sin(p.t * gait + l.phase)) * 0.35 * p.moving;
+        const a = Math.sin(p.gait + l.phase) * 0.4 * p.moving;
+        const lift = Math.max(0, Math.sin(p.gait + l.phase)) * 0.35 * p.moving;
         l.up.rotation.x = damp(l.up.rotation.x, a, p.dt, 20);
         l.low.rotation.x = damp(l.low.rotation.x, -lift, p.dt, 20);
       });

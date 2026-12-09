@@ -33,7 +33,7 @@ export type DevFlag = 'god' | 'freeze' | 'onehit' | 'counter' | 'hitboxes';
 export type DevAction =
   | 'healPlayer' | 'hurtPlayer' | 'killPlayer' | 'killEnemy' | 'healEnemy' | 'restart' | 'perfect' | 'nearEnemy'
   | 'poison' | 'paralysis' | 'stagger' | 'enemy' | 'attack'
-  | 'unlockAll' | 'give10' | 'give99' | 'resetSave'
+  | 'unlockAll' | 'give10' | 'give99' | 'maxLevels' | 'resetSave'
   | 'dodge' | 'swing' | 'flinch' | 'pulse' | 'impact';
 
 /** What the panel needs from the game. Implemented by Game. */
@@ -348,6 +348,7 @@ export class DebugOverlay {
     this.button(pg, 'Unlock all gear', () => this.act('unlockAll'));
     this.button(pg, '+10 materials', () => this.act('give10'));
     this.button(pg, '+99 materials', () => this.act('give99'));
+    this.button(pg, 'Max gear Lv 20', () => this.act('maxLevels'));
     this.button(pg, this.confirmReset ? 'Tap again to wipe' : 'Reset save', (b) => {
       if (!this.confirmReset) {
         this.confirmReset = true;
@@ -520,7 +521,7 @@ export class DebugOverlay {
   // ------------------------------------------------------------------ per-frame views
 
   /** Draw wireframe shapes for live hitboxes + player attack reach. */
-  updateHitboxes(hb: HitboxSample | null, playerAttackActive: boolean, playerPos: THREE.Vector3, playerFacing: number, enemyPos: THREE.Vector3, reach: number): void {
+  updateHitboxes(hb: HitboxSample | null, playerAttackActive: boolean, playerPos: THREE.Vector3, playerFacing: number, enemyPos: THREE.Vector3, reach: number, bodies: { x: number; z: number; r: number }[] = []): void {
     if (!this.visible || !this.host.flag('hitboxes')) return;
     for (const c of [...this.hbGroup.children]) {
       this.hbGroup.remove(c);
@@ -571,6 +572,16 @@ export class DebugOverlay {
       const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.5 });
       const m = new THREE.Mesh(geo, mat);
       m.position.set(playerPos.x, 0.06, playerPos.z);
+      m.rotation.x = -Math.PI / 2;
+      this.hbGroup.add(m);
+    }
+
+    // the monster's collision body (what the player cannot walk into, and what melee reach is measured to)
+    for (const c of bodies) {
+      const geo = new THREE.RingGeometry(Math.max(0.02, c.r - 0.03), c.r, 40);
+      const mat = new THREE.MeshBasicMaterial({ color: 0x36e0d8, wireframe: true, transparent: true, opacity: 0.7 });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(c.x, 0.04, c.z);
       m.rotation.x = -Math.PI / 2;
       this.hbGroup.add(m);
     }

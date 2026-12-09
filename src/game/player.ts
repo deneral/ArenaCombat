@@ -39,6 +39,15 @@ export type DodgeKey = 'forward' | 'back' | 'left' | 'right';
 /** A dodge request: a WASD key, or a screen-space swipe vector (sy: down is +). */
 export type DodgeInput = DodgeKey | { sx: number; sy: number };
 export type DodgePhase = 'none' | 'startup' | 'active' | 'recovery';
+/** What the weapon HUD widget shows (see Hud.setWeaponHud). */
+export type WeaponHudState =
+  | { kind: 'flow'; name: string; pips: number; max: number; ready: boolean; decay: number }
+  | { kind: 'chain'; name: string; hits: number; steps: number; window: number; stacks: number; maxStacks: number; bonus: number; live: boolean }
+  | { kind: 'temper'; name: string; charge: number; level: number; ticks: number[]; sweet: number };
+
+/** Nearest-surface query against the monster's body (see Enemy.bodyGap). */
+export type BodyQuery = (x: number, z: number) => { gap: number; nx: number; nz: number };
+
 export type AttackPhase = 'none' | 'approach' | 'charge' | 'windup' | 'active' | 'recovery';
 
 /** Numbers for the swing currently in progress (read by Game when the hit lands). */
@@ -96,6 +105,13 @@ export class Player {
   // input buffers (real-time expiry, consumed by state machine)
   private bufferedDodge: { key: DodgeInput; expires: number } | null = null;
   private bufferedAttack = 0;
+  // weapon mechanics (see WEAPON_CLASSES[*].mechanic)
+  flow = 0; // sword: 0..max
+  private flowT = 0;
+  private flowing = false; // the current swing is a Flowing Strike
+  chainStacks = 0; // daggers: Evasion Chain stacks
+  private bodyQ: BodyQuery | null = null;
+  private comboBroken = false; // a hit knocked us out of the chain mid-swing
   private enemyRadius = 0.62;
 
   private fwd2 = new THREE.Vector2(0, 1);
@@ -174,6 +190,9 @@ export class Player {
     }
     this.comboStep = 0;
     this.comboT = 0;
+    this.flow = 0;
+    this.chainStacks = 0;
+    this.flowing = false;
     this.cancelAttack();
   }
 
@@ -241,8 +260,47 @@ export class Player {
     this.chargeMat.opacity = 0;
   }
 
+  /**
+   * A dodge may start while idle, and may CANCEL an attack depending on the weapon (WEAPON_CLASSES[*].dodgeCancel):
+   * daggers cancel wind-up and recovery, the sword the later part of its recovery, the great sword only its late
+   * recovery. Never during the active (damaging) frames.
+   */
   private canStartDodge(): boolean {
-    return !this.dead && this.dodgePhase === 'none' && (this.attackPhase === 'none');
+    if (this.dead || this.dodgePhase !== 'none') return false;
+    if (this.attackPhase === 'none') return true;
+    const c = this.weaponClass.dodgeCancel;
+    if (this.attackPhase === 'windup') return c.windup;
+    if (this.attackPhase === 'recovery') return c.recovery < 1 && this.attackPhaseT >= this.curStep.recovery * c.recovery;
+    return false;
+  }
+
+  /** Leaving an attack for a dodge: a finished swing still counts for the combo, a cancelled wind-up does not. */
+  private abortAttackForDodge(): void {
+    if (this.attackPhase === 'recovery') this.advanceCombo();
+    this.attackPhase = 'none';
+    this.attackPhaseT = 0;
+    this.attackHasHit = false;
+    this.flowing = false;
+  }
+
+  /** Combo bookkeeping once a swing is done (normal end of recovery, or cancelled into a dodge). */
+  private advanceCombo(): void {
+    const W = this.weaponClass;
+    if (this.comboBroken) {
+      this.comboBroken = false;
+      this.comboStep = 0;
+      this.comboT = 0;
+      return;
+    }
+    if (W.steps.length > 1 && this.releaseMode === 'step') {
+      const wasLast = this.comboStep >= W.steps.length - 1;
+      this.comboStep = wasLast ? 0 : this.comboStep + 1;
+      this.comboT = wasLast ? 0 : W.comboWindow;
+      if (wasLast) this.chainStacks = 0; // the chain is complete
+    } else {
+      this.comboStep = 0;
+      this.comboT = 0;
+    }
   }
 
   private canStartAttack(): boolean {
@@ -264,6 +322,13 @@ export class Player {
     this.dodgeLocal.f = this.dodgeDir.x * fx + this.dodgeDir.z * fz;
     this.dodgeLocal.r = this.dodgeDir.x * -fz + this.dodgeDir.z * fx;
     this.dodgeStyle = dodgeStyleFor(this.dodgeLocal.f);
+    // Evasion Chain: dodging in the middle of a dagger chain keeps it and powers up the next hits
+    const m = this.weaponClass.mechanic;
+    const midChain = this.attackPhase !== 'none' || this.comboT > 0;
+    if (m.kind === 'chain' && midChain && this.releaseMode === 'step') {
+      this.chainStacks = Math.min(m.maxStacks, this.chainStacks + 1);
+    }
+    this.abortAttackForDodge();
     this.dodgePhase = 'startup';
     this.dodgePhaseT = 0;
     this.bufferedDodge = null;
@@ -283,6 +348,21 @@ export class Player {
       label: last ? 'FINISHER' : '',
       step: this.comboStep,
     };
+    const m = this.weaponClass.mechanic;
+    this.flowing = false;
+    if (m.kind === 'flow' && this.flow >= m.max) {
+      // Flowing Strike: spend the full Flow on one empowered slash
+      this.flowing = true;
+      this.currentHit.dmgMult *= m.strikeMult;
+      this.currentHit.statusMult *= m.strikeMult;
+      this.currentHit.range += m.rangeBonus;
+      this.currentHit.label = 'FLOWING STRIKE';
+    } else if (m.kind === 'chain' && this.chainStacks > 0) {
+      const k = 1 + m.perStack * this.chainStacks;
+      this.currentHit.dmgMult *= k;
+      this.currentHit.statusMult *= k;
+      if (!last) this.currentHit.label = `CHAIN +${Math.round((k - 1) * 100)}%`;
+    }
     this.releaseMode = 'step';
     this.startApproachOrWindup();
   }
@@ -305,6 +385,14 @@ export class Player {
     if (lvl >= 0) {
       const L = ch.levels[lvl];
       this.currentHit = { range: rel.range + L.rangeBonus, dmgMult: L.dmgMult, statusMult: L.statusMult, label: L.label, step: 0 };
+      // Tempering: release right after reaching MAX CHARGE
+      const m = this.weaponClass.mechanic;
+      const last = ch.levels.length - 1;
+      if (m.kind === 'temper' && lvl === last && this.chargeT - ch.levels[last].time <= m.window) {
+        this.currentHit.dmgMult *= m.bonus;
+        this.currentHit.statusMult *= m.bonus;
+        this.currentHit.label = 'TEMPERED';
+      }
     } else {
       this.currentHit = { range: rel.range, dmgMult: rel.dmgMult, statusMult: rel.statusMult, label: '', step: 0 };
     }
@@ -316,15 +404,28 @@ export class Player {
     this.startApproachOrWindup();
   }
 
+  /** Distance from a point to the monster's body surface + the push-out normal (falls back to one circle). */
+  private gapAt(x: number, z: number): { gap: number; nx: number; nz: number } {
+    if (this.bodyQ) return this.bodyQ(x, z);
+    const dx = x - this.target.x;
+    const dz = z - this.target.z;
+    const d = Math.hypot(dx, dz) || 1;
+    return { gap: d - this.enemyRadius, nx: dx / d, nz: dz / d };
+  }
+
+  /** The player never walks into the monster: the closest the capsule center may get to its surface. */
+  private get minGap(): number {
+    return CONFIG.player.radius + 0.1;
+  }
+
   private startApproachOrWindup(): void {
     this.attackHasHit = false;
     this.bufferedAttack = 0;
     this.attackPhaseT = 0;
     this.approachT = 0;
     // out of reach? dash in first
-    const reach = this.currentHit.range + this.enemyRadius - CONFIG.player.approach.stopMargin;
-    const dist = Math.hypot(this.target.x - this.pos.x, this.target.z - this.pos.z);
-    this.attackPhase = dist > reach ? 'approach' : 'windup';
+    const reach = this.currentHit.range - CONFIG.player.approach.stopMargin;
+    this.attackPhase = this.gapAt(this.pos.x, this.pos.z).gap > reach ? 'approach' : 'windup';
   }
 
   private target = new THREE.Vector3(0, 0, 5.5);
@@ -335,11 +436,76 @@ export class Player {
     this.enemyRadius = radius;
   }
 
+  // ---------------- weapon mechanics ----------------
+
+  /** Flow fades one stack at a time while you are not landing hits. */
+  private updateMechanics(dt: number): void {
+    const m = this.weaponClass.mechanic;
+    if (m.kind !== 'flow' || this.flow <= 0) return;
+    this.flowT -= dt;
+    if (this.flowT <= 0) {
+      this.flow = Math.max(0, this.flow - 1);
+      this.flowT = m.decay;
+    }
+  }
+
+  /** Our swing connected (recoil + mechanics). Called by Game. */
+  hitConnected(strength = 1): void {
+    this.anim.impact(strength);
+    const m = this.weaponClass.mechanic;
+    if (m.kind === 'flow') {
+      if (this.flowing) this.flow = 0; // Flowing Strike spent the Flow
+      else this.flow = Math.min(m.max, this.flow + 1);
+      this.flowing = false;
+      this.flowT = m.decay;
+    }
+  }
+
+  /** A perfect dodge rewards the weapon: full Flow (sword) or an extra chain stack (daggers). */
+  perfectDodged(): void {
+    const m = this.weaponClass.mechanic;
+    if (m.kind === 'flow') {
+      this.flow = m.max;
+      this.flowT = m.decay;
+    } else if (m.kind === 'chain') {
+      this.chainStacks = Math.min(m.maxStacks, this.chainStacks + 1);
+    }
+  }
+
+  /** What the HUD widget shows for the equipped weapon. */
+  get weaponHud(): WeaponHudState {
+    const m = this.weaponClass.mechanic;
+    if (m.kind === 'flow') {
+      return { kind: 'flow', name: m.name, pips: this.flow, max: m.max, ready: this.flow >= m.max, decay: this.flow > 0 ? Math.max(0, Math.min(1, this.flowT / m.decay)) : 0 };
+    }
+    if (m.kind === 'chain') {
+      const W = this.weaponClass;
+      const attacking = this.attackPhase !== 'none' && this.releaseMode === 'step';
+      const hits = attacking ? this.comboStep + (this.attackPhase === 'recovery' ? 1 : 0) : this.comboT > 0 ? this.comboStep : 0;
+      const live = attacking || this.comboT > 0 || this.dodgePhase !== 'none' && this.chainStacks > 0;
+      return {
+        kind: 'chain', name: m.name, hits: Math.min(W.steps.length, hits), steps: W.steps.length,
+        window: this.comboT > 0 ? Math.min(1, this.comboT / (W.comboWindow + 0.3)) : 0,
+        stacks: this.chainStacks, maxStacks: m.maxStacks, bonus: m.perStack * this.chainStacks, live,
+      };
+    }
+    const ch = this.weaponClass.charge!;
+    const last = ch.levels[ch.levels.length - 1];
+    const charging = this.attackPhase === 'charge';
+    const sweet = charging && this.chargeLevel === ch.levels.length - 1 ? Math.max(0, 1 - (this.chargeT - last.time) / m.window) : -1;
+    return {
+      kind: 'temper', name: m.name, charge: charging ? Math.min(1, this.chargeT / last.time) : -1,
+      level: this.chargeLevel, ticks: ch.levels.map((l) => l.time / last.time), sweet,
+    };
+  }
+
   // ---------------- simulation ----------------
 
-  update(dt: number, enemyPos: THREE.Vector3, enemyRadius = 0.62): void {
+  update(dt: number, enemyPos: THREE.Vector3, enemyRadius = 0.62, body: BodyQuery | null = null): void {
     this.enemyRadius = enemyRadius;
     this.target = enemyPos;
+    this.bodyQ = body;
+    this.updateMechanics(dt);
     if (this.dead) {
       this.deadT += dt;
       this.pos.y = Math.max(this.pos.y - dt * 2, 0);
@@ -411,6 +577,8 @@ export class Player {
         if (this.dodgePhaseT >= D.recovery) {
           this.dodgePhase = 'none';
           this.dodgePhaseT = 0;
+          // the chain survives the roll: give the next hit a fair window after landing
+          if (this.comboT > 0) this.comboT = Math.max(this.comboT, this.weaponClass.comboWindow + 0.3);
         }
         break;
     }
@@ -429,7 +597,10 @@ export class Player {
       if (this.attackPhase === 'none' && this.holdT >= W.charge.holdToCharge && this.canStartAttack()) this.beginCharge();
     }
     if (this.attackPhase === 'none') {
-      if (this.comboT > 0) this.comboT -= dt;
+      if (this.comboT > 0 && this.dodgePhase === 'none') {
+        this.comboT -= dt;
+        if (this.comboT <= 0) this.chainStacks = 0; // chain timed out
+      }
       if (this.bufferedAttack && performance.now() / 1000 < this.bufferedAttack && this.canStartAttack()) {
         this.beginAttack();
       }
@@ -452,14 +623,13 @@ export class Player {
       case 'approach': {
         const A = CONFIG.player.approach;
         this.approachT += dt;
-        const dx = enemyPos.x - this.pos.x;
-        const dz = enemyPos.z - this.pos.z;
-        const d = Math.hypot(dx, dz) || 1;
-        const reach = this.currentHit.range + this.enemyRadius - A.stopMargin;
-        if (d > reach && this.approachT < A.maxTime) {
-          const move = Math.min(A.speed * dt, d - reach);
-          this.pos.x += (dx / d) * move;
-          this.pos.z += (dz / d) * move;
+        const g = this.gapAt(this.pos.x, this.pos.z);
+        const reach = Math.max(this.currentHit.range - A.stopMargin, this.minGap);
+        if (g.gap > reach && this.approachT < A.maxTime) {
+          // dash toward the nearest part of the body and stop at striking distance (never inside it)
+          const move = Math.min(A.speed * dt, g.gap - reach);
+          this.pos.x -= g.nx * move;
+          this.pos.z -= g.nz * move;
         } else {
           this.attackPhase = 'windup';
           this.attackPhaseT = 0;
@@ -475,7 +645,12 @@ export class Player {
         break;
       case 'active':
         // forward step during the swing: reach + feel
-        this.pos.addScaledVector(this.dodgeDir.set(enemyPos.x - this.pos.x, 0, enemyPos.z - this.pos.z).normalize(), (step.lunge / step.active) * dt);
+        {
+          const g = this.gapAt(this.pos.x, this.pos.z);
+          const move = Math.max(0, Math.min((step.lunge / step.active) * dt, g.gap - this.minGap));
+          this.pos.x -= g.nx * move;
+          this.pos.z -= g.nz * move;
+        }
         if (this.attackPhaseT >= step.active) {
           this.attackPhase = 'recovery';
           this.attackPhaseT = 0;
@@ -486,15 +661,8 @@ export class Player {
           this.attackPhase = 'none';
           this.attackPhaseT = 0;
           this.attackHasHit = false;
-          // combo bookkeeping
-          if (W.steps.length > 1 && this.releaseMode === 'step') {
-            const wasLast = this.comboStep >= W.steps.length - 1;
-            this.comboStep = wasLast ? 0 : this.comboStep + 1;
-            this.comboT = wasLast ? 0 : W.comboWindow;
-          } else {
-            this.comboStep = 0;
-            this.comboT = 0;
-          }
+          this.flowing = false;
+          this.advanceCombo();
         }
         break;
     }
@@ -612,11 +780,6 @@ export class Player {
     this.anim.hurt(dx * -fz + dz * fx, dx * fx + dz * fz);
   }
 
-  /** Our swing connected (recoil, pairs with hitstop). */
-  hitConnected(strength = 1): void {
-    this.anim.impact(strength);
-  }
-
   // ---------------- combat API ----------------
 
   setCounterGlow(on: boolean): void {
@@ -636,6 +799,12 @@ export class Player {
 
   /** Taking a hit knocks you out of a held charge / approach dash. */
   interrupt(): void {
+    this.flow = 0;
+    this.flowing = false;
+    this.chainStacks = 0;
+    this.comboT = 0;
+    this.comboStep = 0;
+    this.comboBroken = true;
     if (this.attackPhase === 'charge' || this.attackPhase === 'approach') this.cancelAttack();
     this.pressed = false;
   }
@@ -661,6 +830,11 @@ export class Player {
     this.attackPhaseT = 0;
     this.comboStep = 0;
     this.comboT = 0;
+    this.flow = 0;
+    this.flowT = 0;
+    this.flowing = false;
+    this.chainStacks = 0;
+    this.comboBroken = false;
     this.pressed = false;
     this.cancelAttack();
     this.invulnerable = false;

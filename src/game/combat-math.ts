@@ -190,3 +190,36 @@ export function dodgeDirFromScreen(sx: number, sy: number, fwdX: number, fwdZ: n
   const m = Math.hypot(f, r) || 1;
   return { x: (fx * f + rx * r) / m + 0, z: (fz * f + rz * r) / m + 0 };
 }
+
+
+/**
+ * Nearest-surface query against a union of circles (a monster's body).
+ * gap = distance from the point to the closest surface (negative = inside),
+ * (nx, nz) = unit vector from the nearest circle's center toward the point (push-out direction).
+ */
+export function circleGap(px: number, pz: number, circles: Circle[]): { gap: number; nx: number; nz: number } {
+  let best = Infinity;
+  let bx = 0;
+  let bz = 1;
+  for (const c of circles) {
+    const dx = px - c.x;
+    const dz = pz - c.z;
+    const d = Math.hypot(dx, dz);
+    const gap = d - c.r;
+    if (gap < best) {
+      best = gap;
+      if (d > 1e-6) {
+        bx = dx / d;
+        bz = dz / d;
+      }
+    }
+  }
+  return { gap: best, nx: bx, nz: bz };
+}
+
+/** Rotate a local-frame offset (x right, z forward) by a heading (0 = +Z) into world XZ. */
+export function localToWorld(heading: number, lx: number, lz: number): { x: number; z: number } {
+  const c = Math.cos(heading);
+  const s = Math.sin(heading);
+  return { x: lx * c + lz * s, z: -lx * s + lz * c };
+}

@@ -18,6 +18,7 @@ import type { Telegraphs } from './effects';
 import type { AudioEngine } from './audio';
 import { ENEMIES, type EnemyDef, type Ailments, type AilmentType } from './data';
 import { buildRig, type Rig, type RigPose } from './creatures';
+import { circleGap, localToWorld, type Circle } from './combat-math';
 
 export type EnemyState = 'idle' | 'position' | 'windup' | 'active' | 'recovery' | 'staggered' | 'paralyzed' | 'dead';
 
@@ -104,6 +105,11 @@ export class Enemy {
   strafeTimer = 0;
   private lastAttacks: AttackId[] = [];
   private moveSpeedNow = 0;
+  /** Walk cycle phase (radians), advanced by DISTANCE travelled so the feet never skate. */
+  gaitPhase = 0;
+  private walkVelX = 0;
+  private walkVelZ = 0;
+  private walkSpeed = 0; // smoothed actual speed in m/s (0 outside idle / position)
   private glow = 0;
 
   constructor(
@@ -155,19 +161,19 @@ export class Enemy {
 
     switch (this.state) {
       case 'idle': {
-        this.faceToward(playerPos, dt, 5);
         // punish: a player swinging / recovering up close shortens the observation pause
         const close = this.distTo(playerPos) < 5.2;
         const skip = (ctx.attacking || ctx.vulnerable) && close && now >= this.nextAttackAllowedAt;
         if (this.stateT >= this.observeDur || skip) this.setState('position');
         // keep drifting in the preferred band instead of standing still
         moving = this.movePositionally(dt, playerPos, 0.6, rage);
+        this.turnToHeading(this.walkHeading(playerPos), dt, 5);
         break;
       }
 
       case 'position': {
-        this.faceToward(playerPos, dt, CONFIG.enemy.turnLerp);
         moving = this.movePositionally(dt, playerPos, 1, rage);
+        this.turnToHeading(this.walkHeading(playerPos), dt, CONFIG.enemy.turnLerp);
         if (now >= this.nextAttackAllowedAt) {
           const pick = this.chooseAttack(this.distTo(playerPos), ctx);
           if (pick) this.startAttack(pick, playerPos);
@@ -236,13 +242,37 @@ export class Enemy {
     }
 
     this.clampToArena();
-    this.animate(dt, moving);
+    const walking = this.state === 'idle' || this.state === 'position';
+    if (!walking) { this.walkVelX = 0; this.walkVelZ = 0; }
+    void moving;
+    this.animate(dt, this.updateGait(dt, walking));
     this.syncMesh();
   }
 
   effWindup(def: AttackConfig): number {
     const base = this.chainWindup ?? def.windup;
     return base * CONFIG.tuning.windupMult * this.def.windupMult * (this.enraged ? 0.9 : 1);
+  }
+
+  /** Body circles in world space (empty while burrowed: nothing to bump into). */
+  bodyCircles(): Circle[] {
+    if (this.burrowed) return [];
+    return this.def.body.map((b) => {
+      const o = localToWorld(this.heading, b.x, b.z);
+      return { x: this.pos.x + o.x, z: this.pos.z + o.z, r: b.r };
+    });
+  }
+
+  /** Distance from a point to the nearest body surface (negative = inside) + push-out direction. */
+  bodyGap(x: number, z: number): { gap: number; nx: number; nz: number } {
+    const c = this.bodyCircles();
+    if (!c.length) return { gap: Infinity, nx: 0, nz: 1 };
+    return circleGap(x, z, c);
+  }
+
+  /** 0..1 progress of the current windup (drives the HUD telegraph bar). */
+  get windupProgress(): number {
+    return this.state === 'windup' && this.attackDef ? Math.min(1, this.attackT / this.effWindup(this.attackDef)) : 0;
   }
 
   private distTo(p: THREE.Vector3): number {
@@ -277,7 +307,7 @@ export class Enemy {
       let w = a.weight;
       if (this.lastAttacks[0] === a.id) w *= 0.3;
       if (this.lastAttacks[0] === a.id && this.lastAttacks[1] === a.id) w *= 0.1;
-      const quick = def.windup < 0.7;
+      const quick = def.windup < 1.0;
       if (quick && (ctx.vulnerable || ctx.attacking)) w *= 2.2; // punish
       if (!quick && ctx.vulnerable) w *= 1.3;
       if (this.enraged && !quick) w *= 1.25;
@@ -466,8 +496,40 @@ export class Enemy {
     this.pos.x += vx * dt * m;
     this.pos.z += vz * dt * m;
     const sp = Math.hypot(vx, vz) * m;
+    this.walkVelX = vx * m;
+    this.walkVelZ = vz * m;
     this.moveSpeedNow = THREE.MathUtils.lerp(this.moveSpeedNow, Math.min(1, sp / Math.max(ai.moveSpeed, 0.1)), Math.min(1, dt * 8));
     return this.moveSpeedNow;
+  }
+
+  /**
+   * Where the body points while repositioning. Approaching or backing off keeps the eyes on the player (walking
+   * forward / backing up); circling turns the whole body into the direction of travel, up to ~45 degrees away
+   * from the player, so it reads as walking instead of crab-sliding. Attacks re-aim quickly from here.
+   */
+  private walkHeading(playerPos: THREE.Vector3): number {
+    const toPlayer = Math.atan2(playerPos.x - this.pos.x, playerPos.z - this.pos.z);
+    const sp = Math.hypot(this.walkVelX, this.walkVelZ);
+    if (sp < 0.4) return toPlayer;
+    const travel = Math.atan2(this.walkVelX, this.walkVelZ);
+    let d = travel - toPlayer;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    // moving straight toward or away from the player: no body turn (back-pedal keeps facing them)
+    const sideways = Math.sin(Math.abs(d)); // 0 toward / away, 1 pure strafe
+    const turn = THREE.MathUtils.clamp(d > Math.PI / 2 ? d - Math.PI : d < -Math.PI / 2 ? d + Math.PI : d, -0.8, 0.8);
+    return toPlayer + turn * Math.min(1, sideways * 1.4) * 0.9;
+  }
+
+  /** Smooth the real walking speed and advance the gait by distance travelled. */
+  private updateGait(dt: number, walking: boolean): number {
+    const target = walking ? Math.hypot(this.walkVelX, this.walkVelZ) : 0;
+    this.walkSpeed = THREE.MathUtils.lerp(this.walkSpeed, target, Math.min(1, dt * 10));
+    const g = this.def.gait;
+    this.gaitPhase += (this.walkSpeed / g.stride) * Math.PI * 2 * dt;
+    if (this.walkSpeed < 0.12) return 0;
+    // legs reach full swing at `fullSpeed`, but any real movement shows a clear step
+    return THREE.MathUtils.clamp(this.walkSpeed / g.fullSpeed, 0.4, 1);
   }
 
   private clampToArena(): void {
@@ -508,6 +570,7 @@ export class Enemy {
       attackId: this.attackId,
       windupP: wp, activeP: ap, recoverP: rp,
       moving: this.state === 'idle' || this.state === 'position' ? moving : 0,
+      gait: this.gaitPhase,
       burrowP: this.burrowP,
       glow: this.dead ? 0 : glow,
       glowColor: color,

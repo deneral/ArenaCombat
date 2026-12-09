@@ -19,6 +19,7 @@ import { CONFIG, type AttackConfig } from './config';
 import type { Drop, Profile } from './profile';
 import { ico, texUrl } from './icons';
 import { installTheme } from './theme';
+import { MAX_LEVEL, armorMilestones, gearSource, nextRewardText, skillsAt, weaponStatsAt } from './upgrades';
 
 type Tab = 'fight' | 'forge' | 'equip' | 'inventory';
 type Sheet = { kind: 'skill'; id: SkillId } | { kind: 'slot'; id: SlotId } | null;
@@ -103,6 +104,7 @@ export class Hub {
         case 'fight': this.onFight(t.dataset.id!); break;
         case 'slot': this.forgeSlot = t.dataset.id as SlotId; this.render(); break;
         case 'forge': this.profile.forge(t.dataset.id!); this.render(); break;
+        case 'upgrade': this.profile.upgrade(t.dataset.id!); this.render(); break;
         case 'equip':
           this.profile.equip(t.dataset.slot as SlotId, t.dataset.id === '' ? null : t.dataset.id!);
           this.sheet = null;
@@ -212,13 +214,16 @@ export class Hub {
     const opts = this.profile.ownedFor(slot).map((g) => `
       <button class="hub-opt ${g.id === cur ? 'on' : ''}" data-act="equip" data-slot="${slot}" data-id="${g.id}">
         ${this.gearFrame(g, 'sm')}
-        <span class="hub-opt-main"><span class="hub-opt-name">${g.name}</span><span class="hub-tags">${this.gearTagsHtml(g, false)}</span></span>
+        <span class="hub-opt-main"><span class="hub-opt-name">${g.name}</span><span class="hub-tags">${this.gearTagsHtml(g, false, this.profile.gearLevel(g.id))}</span></span>
         ${g.id === cur ? '<i>✓</i>' : ''}
       </button>`).join('');
+    const curGear = cur ? gearById(cur) : undefined;
     return `
       <div class="hub-card-sheet">
         <button class="hub-x" data-close data-act="closesheet" aria-label="Close">×</button>
         <div class="hub-sheet-title">${label}</div>
+        ${curGear ? this.upgradePanelHtml(curGear) : ''}
+        <div class="hub-group-title">${curGear ? 'Change' : 'Choose'}</div>
         <div class="hub-opts">${empty}${opts}</div>
       </div>`;
   }
@@ -272,21 +277,60 @@ export class Hub {
     return `<button class="ac-chip hub-skillchip" data-act="skill" data-id="${id}">${SKILLS[id].name} <b>+${pts}</b></button>`;
   }
 
-  /** Weapon: class + raw damage + (element OR status). Armor / trinket: skills only. */
-  private gearTagsHtml(g: GearDef, showClass = true): string {
+  /** Weapon: class + raw damage + (element OR status), at an upgrade level. Armor / trinket: skills (incl. upgrade bonuses). */
+  private gearTagsHtml(g: GearDef, showClass = true, level = 0): string {
+    const lv = level > 0 ? `<span class="ac-chip hub-lvchip">Lv <b>${level}</b></span>` : '';
     if (g.slot === 'weapon') {
+      const w = weaponStatsAt(g, level);
       let h = showClass ? `<span class="ac-chip"><b>${WEAPON_CLASSES[g.wtype ?? 'sword'].name}</b></span>` : '';
-      h += `<span class="ac-chip">Dmg <b>${g.damage ?? 0}</b></span>`;
-      if (g.element) h += this.elementChip(g.element.type, g.element.value);
-      if (g.status) h += this.statusChip(g.status.type, g.status.value);
-      return h;
+      h += `<span class="ac-chip">Dmg <b>${w.damage}</b></span>`;
+      if (w.element) h += this.elementChip(w.element.type, w.element.value);
+      if (w.status) h += this.statusChip(w.status.type, w.status.value);
+      return lv + h;
     }
     let h = '';
+    const sk = skillsAt(g, level);
     for (const id of SKILL_ORDER) {
-      const pts = g.skills?.[id] ?? 0;
+      const pts = sk[id] ?? 0;
       if (pts > 0) h += this.skillChip(id, pts);
     }
-    return h;
+    return lv + h;
+  }
+
+  /** Upgrade panel for a piece of gear (top of the slot sheet). */
+  private upgradePanelHtml(g: GearDef): string {
+    const lv = this.profile.gearLevel(g.id);
+    const maxed = lv >= MAX_LEVEL;
+    const cost = this.profile.nextUpgradeCost(g);
+    const can = this.profile.canUpgrade(g);
+    const isWeapon = g.slot === 'weapon';
+    const ms = isWeapon ? [] : armorMilestones(g);
+    const msLevels = new Set(ms.map((m) => m.level));
+    const segs = Array.from({ length: MAX_LEVEL }, (_, i) => `<i class="${i < lv ? 'on' : ''} ${msLevels.has(i + 1) ? 'ms' : ''}"></i>`).join('');
+    const costHtml = cost
+      ? Object.keys(cost).map((p) => {
+          const need = cost[p] ?? 0;
+          const have = this.profile.partCount(p);
+          return `<span class="hub-cost ${have >= need ? 'ok' : 'no'}" style="--c:${PARTS[p].color}" title="${PARTS[p].name}">${ico(`part-${p}`)}<b>${have}</b>/${need}</span>`;
+        }).join('')
+      : '';
+    const btn = maxed
+      ? '<button class="ac-btn" disabled>Max level</button>'
+      : can
+        ? `<button class="ac-btn primary" data-act="upgrade" data-id="${g.id}">${ico('tab-forge')}Upgrade to Lv ${lv + 1}</button>`
+        : `<button class="ac-btn" disabled>Need materials</button>`;
+    const list = ms.length
+      ? `<ul class="hub-ms">${ms.map((m) => `<li class="${lv >= m.level ? 'done' : ''}"><b>Lv ${m.level}</b>${SKILLS[m.skill].name} +${m.points}${m.isNew ? ' <em>new</em>' : ''}</li>`).join('')}</ul>`
+      : '';
+    return `
+      <section class="hub-upg">
+        <div class="hub-upg-head">${this.gearFrame(g, 'sm')}<div><div class="hub-opt-name">${g.name}</div><div class="hub-sub" style="margin:0">Level ${lv} / ${MAX_LEVEL} · ${SOURCE_NAMES[gearSource(g)]} materials</div></div></div>
+        <div class="hub-lvbar">${segs}</div>
+        <p class="hub-note">${maxed ? 'Fully upgraded.' : `Next: ${nextRewardText(g, lv)}`}</p>
+        ${costHtml ? `<div class="hub-tags">${costHtml}</div>` : ''}
+        ${btn}
+        ${list}
+      </section>`;
   }
 
   private costHtml(g: GearDef): string {
@@ -371,8 +415,8 @@ export class Hub {
         ${this.gearFrame(g)}
         <div class="hub-row-main">
           <div class="hub-row-title">${g.name}</div>
-          <div class="hub-tags">${this.gearTagsHtml(g, false)}</div>
-          <div class="hub-tags">${this.costHtml(g)}</div>
+          <div class="hub-tags">${this.gearTagsHtml(g, false, this.profile.gearLevel(g.id))}</div>
+          <div class="hub-tags">${owned ? '<span class="hub-dim">Upgrade it from the Gear tab</span>' : this.costHtml(g)}</div>
         </div>
         ${btn}
       </div>`;
@@ -383,7 +427,7 @@ export class Hub {
       list = groups.map((wt) => {
         const wc = WEAPON_CLASSES[wt];
         const rows = gearForSlot('weapon').filter((g) => (g.wtype ?? 'sword') === wt).map(row).join('');
-        return `<div class="hub-group"><div class="hub-group-title">${ico(`weapon-${wt}`)}${wc.name}</div><p class="hub-note">${wc.desc}</p></div>${rows}`;
+        return `<div class="hub-group"><div class="hub-group-title">${ico(`weapon-${wt}`)}${wc.name}</div><p class="hub-note">${wc.desc}</p><p class="hub-note" style="margin-top:4px"><b style="color:var(--ac-brass-hi)">${wc.mechanic.name}.</b> ${wc.mechanic.desc}</p></div>${rows}`;
       }).join('');
     } else {
       list = gearForSlot(this.forgeSlot).map(row).join('');
@@ -405,7 +449,7 @@ export class Hub {
           ${w ? this.gearFrame(w, 'lg') : frame('slot-weapon', 'var(--ac-tx2)', 'lg')}
           <div class="hub-enemy-head">
             <div class="hub-name">${w?.name ?? 'Unarmed'}</div>
-            <div class="hub-sub">${wc.name}</div>
+            <div class="hub-sub">${wc.name}${w ? ` · Lv ${this.profile.gearLevel(w.id)}` : ''}</div>
             <div class="hub-tags">
               <span class="ac-chip">Dmg <b>${total.damage}</b></span>
               ${total.element ? this.elementChip(total.element.type, total.element.value) : ''}
@@ -413,6 +457,7 @@ export class Hub {
             </div>
           </div>
         </div>
+        <details class="hub-details"><summary>${wc.mechanic.name}: how this weapon works</summary><p class="hub-note" style="margin-top:6px">${wc.mechanic.desc}</p></details>
         <div class="hub-group-title" style="margin-top:14px">Active skills</div>
         <div class="hub-tags">${skills || '<span class="hub-dim">None. Equip armor or trinkets.</span>'}</div>
       </section>`;
@@ -420,14 +465,15 @@ export class Hub {
       const cur = this.profile.equipped[s.id];
       const g = cur ? gearById(cur) : undefined;
       let sub = '';
-      if (g?.slot === 'weapon') sub = `${WEAPON_CLASSES[g.wtype ?? 'sword'].name} · ${g.damage}`;
-      else if (g) sub = SKILL_ORDER.filter((id) => (g.skills?.[id] ?? 0) > 0).map((id) => `${SKILLS[id].name} +${g.skills![id]}`).join(', ');
+      const lvl = g ? this.profile.gearLevel(g.id) : 0;
+      if (g?.slot === 'weapon') sub = `${WEAPON_CLASSES[g.wtype ?? 'sword'].name} · ${weaponStatsAt(g, lvl).damage}`;
+      else if (g) { const sk = skillsAt(g, lvl); sub = SKILL_ORDER.filter((id) => (sk[id] ?? 0) > 0).map((id) => `${SKILLS[id].name} +${sk[id]}`).join(', '); }
       return `
       <button class="hub-tile ${g ? '' : 'empty'}" data-act="pick" data-id="${s.id}">
         ${g ? this.gearFrame(g, 'sm') : frame(`slot-${s.id}`, 'var(--ac-tx2)', 'sm')}
         <span class="hub-tile-text">
           <span class="ac-label">${s.label}</span>
-          <span class="hub-tile-name">${g ? g.name : 'Empty'}</span>
+          <span class="hub-tile-name">${g ? g.name : 'Empty'}${g ? ` <span class="hub-lv">Lv ${lvl}</span>` : ''}</span>
           <span class="hub-tile-sub">${sub}</span>
         </span>
       </button>`;
@@ -493,6 +539,18 @@ const CSS = `
 .hub-nav button.on{color:var(--ac-brass-hi);border-bottom-color:var(--ac-brass);text-shadow:0 0 14px rgba(227,194,126,.4)}
 .hub-body{order:2;flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:var(--ac-s4) calc(var(--ac-s4) + var(--ac-safe-r)) var(--ac-s6) calc(var(--ac-s4) + var(--ac-safe-l));width:100%;max-width:1040px;margin:0 auto}
 
+.hub-lv{font:700 11px/1 var(--ac-display);letter-spacing:.08em;color:var(--ac-brass-hi);margin-left:4px}
+.hub .hub-lvchip{border-color:var(--ac-brass);color:var(--ac-brass-hi)}
+.hub-upg{display:flex;flex-direction:column;gap:var(--ac-s3);padding:var(--ac-s3);margin-bottom:var(--ac-s3);border:1px solid var(--ac-brass-dim);border-radius:4px;background:rgba(0,0,0,.28)}
+.hub-upg-head{display:flex;align-items:center;gap:var(--ac-s3)}
+.hub-lvbar{display:grid;grid-template-columns:repeat(20,1fr);gap:2px;align-items:end;height:16px}
+.hub-lvbar i{height:8px;border-radius:1px;background:rgba(255,255,255,.1)}
+.hub-lvbar i.ms{height:14px}
+.hub-lvbar i.on{background:var(--ac-brass-hi)}
+.hub-ms{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px;font-size:15px;color:var(--ac-tx2)}
+.hub-ms li.done{color:var(--ac-tx0)}
+.hub-ms b{display:inline-block;width:46px;font:700 12px/1 var(--ac-display);color:var(--ac-brass)}
+.hub-ms em{font-style:normal;font-size:12px;color:var(--ac-cyan);letter-spacing:.1em;text-transform:uppercase}
 .hub-credits{margin:var(--ac-s6) 0 0;padding-top:var(--ac-s3);border-top:1px solid var(--ac-brass-dim);font-size:13px;line-height:1.5;color:var(--ac-tx2);text-align:center}
 .hub-credits a{color:var(--ac-brass);text-decoration:underline;text-underline-offset:2px}
 .hub-note{margin:0;font-size:16px;line-height:1.45;color:var(--ac-tx1)}

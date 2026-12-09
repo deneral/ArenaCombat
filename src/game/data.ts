@@ -228,6 +228,14 @@ export interface EnemyDef {
   ai: AiProfile;
   /** Number of rarity rolls on kill. */
   rolls: number;
+  /**
+   * Collision body: circles in the monster's local frame (x right, z forward, metres). The visible model is not a
+   * circle (a wolf's head sticks out, a golem's arms are wide), so melee reach, the player's dash-in and push-out
+   * all use the nearest SURFACE of these circles instead of one radius around the center.
+   */
+  body: { x: number; z: number; r: number }[];
+  /** Walk cycle: metres travelled per full gait cycle, and the speed (m/s) at which the legs reach full swing. */
+  gait: { stride: number; fullSpeed: number };
 }
 
 export const ENEMIES: EnemyDef[] = [
@@ -241,6 +249,8 @@ export const ENEMIES: EnemyDef[] = [
     attacks: [{ id: 'snap', weight: 1 }, { id: 'pounce', weight: 1.4 }, { id: 'rend', weight: 1.1 }],
     ai: { moveSpeed: 4.8, strafeSpeed: 4.4, preferredMin: 3.2, preferredMax: 5.6, observeMin: 0.25, observeMax: 0.7, pause: 0.55, strafeBias: 0.95, retreatRange: 0 },
     rolls: 3,
+    body: [{ x: 0, z: 1.15, r: 0.4 }, { x: 0, z: 0.45, r: 0.55 }, { x: 0, z: -0.3, r: 0.5 }],
+    gait: { stride: 1.9, fullSpeed: 3.2 },
   },
   {
     id: 'rockhide', name: 'Rockhide', title: 'Stone Golem',
@@ -252,6 +262,8 @@ export const ENEMIES: EnemyDef[] = [
     attacks: [{ id: 'hammer', weight: 1.2 }, { id: 'slam', weight: 1 }, { id: 'boulder', weight: 1.3 }],
     ai: { moveSpeed: 2.0, strafeSpeed: 0.7, preferredMin: 2.6, preferredMax: 5.5, observeMin: 0.5, observeMax: 1.1, pause: 1.0, strafeBias: 0.25, retreatRange: 0 },
     rolls: 4,
+    body: [{ x: 0, z: 0.1, r: 0.92 }, { x: -1.3, z: 0.15, r: 0.45 }, { x: 1.3, z: 0.15, r: 0.45 }],
+    gait: { stride: 3.0, fullSpeed: 1.4 },
   },
   {
     id: 'venomtail', name: 'Venomtail', title: 'Giant Scorpion',
@@ -263,6 +275,8 @@ export const ENEMIES: EnemyDef[] = [
     attacks: [{ id: 'pinch', weight: 1 }, { id: 'stinger', weight: 1.5 }, { id: 'burrow', weight: 1.1 }],
     ai: { moveSpeed: 3.2, strafeSpeed: 2.8, preferredMin: 4.0, preferredMax: 6.8, observeMin: 0.4, observeMax: 0.9, pause: 0.8, strafeBias: 0.7, retreatRange: 2.4 },
     rolls: 3,
+    body: [{ x: 0, z: 0, r: 0.85 }, { x: 0, z: 1.3, r: 0.6 }, { x: -0.7, z: 2.1, r: 0.45 }, { x: 0.7, z: 2.1, r: 0.45 }, { x: 0, z: -1.1, r: 0.65 }],
+    gait: { stride: 1.6, fullSpeed: 2.2 },
   },
 ];
 
@@ -292,6 +306,15 @@ export interface ChargeLevel {
   label: string;
 }
 
+/** Weapon-specific combat mechanic (state lives in Player, HUD widget in Hud). */
+export type WeaponMechanic =
+  /** Sword "Flow": every landed hit builds Flow; at max the next slash is a Flowing Strike. */
+  | { kind: 'flow'; name: string; max: number; decay: number; strikeMult: number; rangeBonus: number; desc: string }
+  /** Daggers "Evasion Chain": dodging mid-chain keeps it alive and powers up the following hits. */
+  | { kind: 'chain'; name: string; maxStacks: number; perStack: number; grace: number; desc: string }
+  /** Great sword "Tempering": release right after reaching max charge for a bonus. */
+  | { kind: 'temper'; name: string; window: number; bonus: number; desc: string };
+
 export interface WeaponClass {
   id: WeaponType;
   name: string;
@@ -299,38 +322,91 @@ export interface WeaponClass {
   steps: WeaponStep[]; // 1 = single attack, >1 = combo chain
   comboWindow: number; // seconds after recovery in which the next step continues the combo
   charge?: { holdToCharge: number; levels: ChargeLevel[]; release: WeaponStep };
+  mechanic: WeaponMechanic;
+  /**
+   * When a dodge may cancel this weapon's attack: `windup` = also during the wind-up,
+   * `recovery` = fraction of the recovery that must pass first (0 = right away, 1 = never). Never during `active`.
+   */
+  dodgeCancel: { windup: boolean; recovery: number };
 }
+
+/**
+ * BALANCE: every class is tuned so its main rotation deals the same damage per second (in units of weapon damage):
+ * sword slash + Flow, the full dagger chain, and the great sword's charged swing. See rotationDps() and the balance tests.
+ * Status buildup uses the same multipliers as damage, so ailment buildup per second is equal too.
+ */
+export const TARGET_DPS_MULT = 2.3;
 
 export const WEAPON_CLASSES: Record<WeaponType, WeaponClass> = {
   sword: {
-    id: 'sword', name: 'Sword', desc: 'Balanced. One quick slash per tap.',
-    steps: [{ windup: 0.08, active: 0.11, recovery: 0.34, dmgMult: 1, statusMult: 1, range: 2.45, lunge: 0.55 }],
+    id: 'sword', name: 'Sword', desc: 'Balanced duelist. One quick slash per tap. Land hits to build Flow.',
+    steps: [{ windup: 0.08, active: 0.11, recovery: 0.3, dmgMult: 1, statusMult: 1, range: 2.45, lunge: 0.55 }],
     comboWindow: 0,
+    mechanic: {
+      kind: 'flow', name: 'Flow', max: 3, decay: 4, strikeMult: 1.5, rangeBonus: 0.5,
+      desc: 'Each hit builds Flow (max 3). At full Flow the next slash is a Flowing Strike: +50% damage and ailment buildup, wider reach. A perfect dodge fills Flow instantly. Flow fades after 4s without a hit and breaks when you are hit.',
+    },
+    dodgeCancel: { windup: false, recovery: 0.4 },
   },
   dagger: {
-    id: 'dagger', name: 'Daggers', desc: 'Very fast 4-hit combo. Small hits, big finisher. Short reach.',
+    id: 'dagger', name: 'Daggers', desc: 'Lightning 4-hit chain. Dodge between hits without losing it.',
     steps: [
-      { windup: 0.04, active: 0.07, recovery: 0.15, dmgMult: 0.55, statusMult: 0.5, range: 1.9, lunge: 0.35 },
-      { windup: 0.04, active: 0.07, recovery: 0.15, dmgMult: 0.55, statusMult: 0.5, range: 1.9, lunge: 0.35 },
-      { windup: 0.04, active: 0.07, recovery: 0.17, dmgMult: 0.65, statusMult: 0.55, range: 1.95, lunge: 0.4 },
-      { windup: 0.06, active: 0.09, recovery: 0.34, dmgMult: 1.1, statusMult: 1.0, range: 2.1, lunge: 0.6 },
+      { windup: 0.03, active: 0.06, recovery: 0.11, dmgMult: 0.5, statusMult: 0.5, range: 1.9, lunge: 0.3 },
+      { windup: 0.03, active: 0.06, recovery: 0.11, dmgMult: 0.5, statusMult: 0.5, range: 1.9, lunge: 0.3 },
+      { windup: 0.03, active: 0.06, recovery: 0.13, dmgMult: 0.55, statusMult: 0.55, range: 1.95, lunge: 0.35 },
+      { windup: 0.05, active: 0.08, recovery: 0.26, dmgMult: 0.77, statusMult: 0.77, range: 2.1, lunge: 0.5 },
     ],
-    comboWindow: 0.42,
+    comboWindow: 0.45,
+    mechanic: {
+      kind: 'chain', name: 'Evasion Chain', maxStacks: 3, perStack: 0.15, grace: 0.3,
+      desc: 'Dodging mid-chain never resets it. Every dodge adds a stack: +15% damage and buildup on each following hit (max 3), until the chain ends. A dodge can cancel any dagger move except the strike itself.',
+    },
+    dodgeCancel: { windup: true, recovery: 0 },
   },
   greatsword: {
-    id: 'greatsword', name: 'Great Sword', desc: 'Slow, heavy swings. Tap to swing, or press and hold to charge a much stronger hit.',
-    steps: [{ windup: 0.42, active: 0.14, recovery: 0.62, dmgMult: 1.9, statusMult: 1.4, range: 3.0, lunge: 0.8 }],
+    id: 'greatsword', name: 'Great Sword', desc: 'Slow and heavy. Tap to swing, hold to charge. Release the moment you hit max charge.',
+    steps: [{ windup: 0.42, active: 0.14, recovery: 0.62, dmgMult: 2.7, statusMult: 2.7, range: 3.0, lunge: 0.8 }],
     comboWindow: 0,
     charge: {
       holdToCharge: 0.22,
       levels: [
-        { time: 0.55, dmgMult: 2.9, statusMult: 2.0, rangeBonus: 0.3, label: 'CHARGED' },
-        { time: 1.15, dmgMult: 4.0, statusMult: 3.0, rangeBonus: 0.6, label: 'MAX CHARGE' },
+        { time: 0.55, dmgMult: 3.45, statusMult: 3.45, rangeBonus: 0.3, label: 'CHARGED' },
+        { time: 1.15, dmgMult: 4.85, statusMult: 4.85, rangeBonus: 0.6, label: 'MAX CHARGE' },
       ],
-      release: { windup: 0.1, active: 0.16, recovery: 0.7, dmgMult: 1.9, statusMult: 1.4, range: 3.0, lunge: 1.0 },
+      release: { windup: 0.1, active: 0.16, recovery: 0.7, dmgMult: 2.2, statusMult: 2.2, range: 3.0, lunge: 1.0 },
     },
+    mechanic: {
+      kind: 'temper', name: 'Tempering', window: 0.3, bonus: 1.25,
+      desc: 'Charge for two levels. Release within 0.3s of reaching MAX CHARGE for a Tempered strike: +25% damage and buildup. Hold longer and the heat is wasted. Only a late dodge (after 60% of the recovery) cancels a swing.',
+    },
+    dodgeCancel: { windup: false, recovery: 0.6 },
   },
 };
+
+/** Sustained damage per second (in weapon-damage units) of each class's main rotations, all hits landing. */
+export function rotationDps(type: WeaponType): { name: string; dps: number; primary: boolean }[] {
+  const W = WEAPON_CLASSES[type];
+  const cyc = (st: WeaponStep) => st.windup + st.active + st.recovery;
+  if (type === 'sword') {
+    const st = W.steps[0];
+    const m = W.mechanic.kind === 'flow' ? W.mechanic : null;
+    const per = m ? m.max + 1 : 1; // hits per Flow cycle: `max` builders then one Flowing Strike
+    const total = m ? m.max * st.dmgMult + st.dmgMult * m.strikeMult : st.dmgMult;
+    return [{ name: 'slash + Flow', dps: total / (per * cyc(st)), primary: true }];
+  }
+  if (type === 'dagger') {
+    const total = W.steps.reduce((t, st) => t + st.dmgMult, 0);
+    const time = W.steps.reduce((t, st) => t + cyc(st), 0);
+    return [{ name: 'full chain', dps: total / time, primary: true }];
+  }
+  const ch = W.charge!;
+  const rel = cyc(ch.release);
+  return [
+    { name: 'tap swing', dps: W.steps[0].dmgMult / cyc(W.steps[0]), primary: false },
+    { name: 'charged', dps: ch.levels[0].dmgMult / (ch.levels[0].time + rel), primary: true },
+    { name: 'max charge', dps: ch.levels[1].dmgMult / (ch.levels[1].time + rel), primary: false },
+  ];
+}
 
 // ---------------------------------------------------------------- gear
 
@@ -451,6 +527,9 @@ const W = (
 ): GearDef => ({ id, slot: 'weapon', name, desc, wtype, damage, ...fx, cost });
 
 export const GEAR: GearDef[] = [
+  // ======== WEAPON STATS ARE TIERED, NOT PER CLASS (see tests/balance.test.ts): plain 10 dmg; status 9 dmg + poison 30 /
+  // paralysis 28 / stagger 40; element 10 dmg + 14 (rare materials) or 18 (epic); legendary 12 dmg + element 22 / poison 60.
+  // Classes differ by mechanics and rhythm, never by raw numbers.
   // ======== SWORDS (balanced, single slash)
   W('iron_blade', 'Iron Blade', 'Standard issue. Honest steel, no frills.', 'sword', 10, {}, {}),
   W('venom_fang', 'Venom Fang', 'Bathed in scorpion venom.', 'sword', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 2, stinger_tip: 1 }),
@@ -461,16 +540,16 @@ export const GEAR: GearDef[] = [
   W('deathstalker_blade', 'Deathstalker Blade', 'Legendary venom blade. Poison builds in two hits.', 'sword', 12, { status: { type: 'poison', value: 60 } }, { deathstalker_stinger: 1, obsidian_carapace: 2, venom_sac: 4 }),
 
   // ======== DAGGERS (fast 4-hit combo, short reach)
-  W('hunter_daggers', "Hunter's Daggers", 'Light twin blades. Fast and plain.', 'dagger', 9, {}, { wolf_pelt: 3, iron_scrap: 2 }),
-  W('viper_fangs', 'Viper Fangs', 'Every cut leaves venom behind.', 'dagger', 8, { status: { type: 'poison', value: 30 } }, { venom_sac: 2, sharp_fang: 2, stinger_tip: 1 }),
-  W('ember_claws', 'Ember Claws', 'Glowing alpha claws, lashed to the grip.', 'dagger', 9, { element: { type: 'fire', value: 13 } }, { alpha_claw: 2, sharp_fang: 3, wolf_pelt: 2 }),
-  W('moonfang_daggers', 'Moonfang Daggers', 'Legendary. Lightning dances along the edge.', 'dagger', 11, { element: { type: 'thunder', value: 22 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
+  W('hunter_daggers', "Hunter's Daggers", 'Light twin blades. Fast and plain.', 'dagger', 10, {}, { wolf_pelt: 3, iron_scrap: 2 }),
+  W('viper_fangs', 'Viper Fangs', 'Every cut leaves venom behind.', 'dagger', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 2, sharp_fang: 2, stinger_tip: 1 }),
+  W('ember_claws', 'Ember Claws', 'Glowing alpha claws, lashed to the grip.', 'dagger', 10, { element: { type: 'fire', value: 14 } }, { alpha_claw: 2, sharp_fang: 3, wolf_pelt: 2 }),
+  W('moonfang_daggers', 'Moonfang Daggers', 'Legendary. Lightning dances along the edge.', 'dagger', 12, { element: { type: 'thunder', value: 22 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
 
   // ======== GREAT SWORDS (slow, tap = swing, hold = charge)
-  W('ironbound_greatsword', 'Ironbound Greatsword', 'Slab of iron on a long grip.', 'greatsword', 14, {}, { rubble_chunk: 4, iron_scrap: 3, granite_plate: 1 }),
-  W('golem_crusher', 'Golem Crusher', 'Crushing weight. Breaks posture.', 'greatsword', 15, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, core_shard: 2, rubble_chunk: 4 }),
-  W('magma_greatsword', 'Magma Greatsword', 'Still molten at the core.', 'greatsword', 14, { element: { type: 'fire', value: 20 } }, { magma_heart: 1, core_shard: 2, granite_plate: 3 }),
-  W('tidebreaker', 'Tidebreaker', 'Heavy as a wave.', 'greatsword', 14, { element: { type: 'water', value: 20 } }, { arcane_dust: 3, wyrm_scale: 1, granite_plate: 3 }),
+  W('ironbound_greatsword', 'Ironbound Greatsword', 'Slab of iron on a long grip.', 'greatsword', 10, {}, { rubble_chunk: 4, iron_scrap: 3, granite_plate: 1 }),
+  W('golem_crusher', 'Golem Crusher', 'Crushing weight. Breaks posture.', 'greatsword', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, core_shard: 2, rubble_chunk: 4 }),
+  W('magma_greatsword', 'Magma Greatsword', 'Still molten at the core.', 'greatsword', 10, { element: { type: 'fire', value: 18 } }, { magma_heart: 1, core_shard: 2, granite_plate: 3 }),
+  W('tidebreaker', 'Tidebreaker', 'Heavy as a wave.', 'greatsword', 10, { element: { type: 'water', value: 18 } }, { arcane_dust: 3, wyrm_scale: 1, granite_plate: 3 }),
 
   // ======== ARMOR (skills only)
   ...armor,

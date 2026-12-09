@@ -2,6 +2,7 @@
  * Player profile: monster parts, owned gear, equipped gear, victories.
  * Persisted to localStorage (guarded — private mode / SSR safe).
  */
+import { MAX_LEVEL, skillsAt, upgradeCost, weaponStatsAt } from './upgrades';
 import { GEAR, NEUTRAL_MODS, PARTS, PART_ORDER, RARITIES, SKILLS, SKILL_ORDER, SLOTS, dropPool, enemyById, gearById, type AilmentType, type ElementType, type GearDef, type PartId, type Rarity, type SkillId, type SkillMods, type SlotId, type WeaponType } from './data';
 
 const KEY = 'arena-combat-profile-v2';
@@ -12,6 +13,7 @@ interface SaveData {
   owned: string[];
   equipped: Partial<Record<SlotId, string>>;
   wins: Record<string, number>;
+  levels?: Record<string, number>;
 }
 
 export interface Drop { part: PartId; amount: number; rarity: Rarity }
@@ -38,6 +40,8 @@ export class Profile {
   owned = new Set<string>([STARTER_WEAPON]);
   equipped: Partial<Record<SlotId, string>> = { weapon: STARTER_WEAPON };
   wins: Record<string, number> = {};
+  /** Upgrade level (0-20) per owned piece of gear. */
+  levels: Record<string, number> = {};
 
   constructor() {
     this.load();
@@ -58,6 +62,9 @@ export class Profile {
         else if (!id) delete this.equipped[s.id];
       }
       this.wins = d.wins ?? {};
+      for (const [id, lv] of Object.entries(d.levels ?? {})) {
+        if (gearById(id) && this.owned.has(id)) this.levels[id] = Math.max(0, Math.min(MAX_LEVEL, Math.floor(Number(lv) || 0)));
+      }
     } catch {
       /* ignore corrupt save */
     }
@@ -65,7 +72,7 @@ export class Profile {
 
   private save(): void {
     try {
-      const d: SaveData = { parts: this.parts, owned: [...this.owned], equipped: this.equipped, wins: this.wins };
+      const d: SaveData = { parts: this.parts, owned: [...this.owned], equipped: this.equipped, wins: this.wins, levels: this.levels };
       localStorage.setItem(KEY, JSON.stringify(d));
     } catch {
       /* ignore */
@@ -88,6 +95,13 @@ export class Profile {
     this.owned = new Set<string>([STARTER_WEAPON]);
     this.equipped = { weapon: STARTER_WEAPON };
     this.wins = {};
+    this.levels = {};
+    this.save();
+  }
+
+  /** Dev: every owned piece to the maximum level. */
+  maxLevels(): void {
+    for (const id of this.owned) this.levels[id] = MAX_LEVEL;
     this.save();
   }
 
@@ -156,6 +170,32 @@ export class Profile {
     return true;
   }
 
+  // ---------- upgrades
+  gearLevel(id: string): number {
+    return this.levels[id] ?? 0;
+  }
+
+  /** Materials for the next level (null at max level or when not owned). */
+  nextUpgradeCost(g: GearDef): Record<PartId, number> | null {
+    if (!this.owned.has(g.id) || this.gearLevel(g.id) >= MAX_LEVEL) return null;
+    return upgradeCost(g, this.gearLevel(g.id) + 1);
+  }
+
+  canUpgrade(g: GearDef): boolean {
+    const c = this.nextUpgradeCost(g);
+    return !!c && (Object.keys(c) as PartId[]).every((p) => this.partCount(p) >= (c[p] ?? 0));
+  }
+
+  upgrade(id: string): boolean {
+    const g = gearById(id);
+    if (!g || !this.canUpgrade(g)) return false;
+    const c = this.nextUpgradeCost(g)!;
+    for (const p of Object.keys(c) as PartId[]) this.parts[p] = this.partCount(p) - (c[p] ?? 0);
+    this.levels[id] = this.gearLevel(id) + 1;
+    this.save();
+    return true;
+  }
+
   // ---------- equipment
   equip(slot: SlotId, id: string | null): void {
     if (id === null) {
@@ -187,12 +227,14 @@ export class Profile {
       const g = this.equipped[s.id] ? gearById(this.equipped[s.id]!) : undefined;
       if (!g) continue;
       if (s.id === 'weapon') {
-        damage = g.damage ?? damage;
+        const w = weaponStatsAt(g, this.gearLevel(g.id));
+        damage = w.damage;
         wtype = g.wtype ?? 'sword';
-        element = g.element ? { ...g.element } : null;
-        status = g.status ? { ...g.status } : null;
+        element = w.element ? { ...w.element } : null;
+        status = w.status ? { ...w.status } : null;
       } else {
-        for (const id of SKILL_ORDER) skillPoints[id] += g.skills?.[id] ?? 0;
+        const sk = skillsAt(g, this.gearLevel(g.id));
+        for (const id of SKILL_ORDER) skillPoints[id] += sk[id] ?? 0;
       }
     }
 

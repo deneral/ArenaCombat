@@ -93,6 +93,59 @@ describe('hub', () => {
   });
 });
 
+describe('upgrade panel', () => {
+  test('shows level, next reward and cost; the button upgrades; materials gate it; max level locks it', () => {
+    const profile = new Profile();
+    const mount = document.createElement('div');
+    document.body.appendChild(mount);
+    const hub = new Hub(mount, profile, () => undefined);
+    hub.show();
+    click(mount.querySelector('[data-tab="equip"]'));
+    click(mount.querySelector('[data-act="pick"][data-id="weapon"]'));
+    const sheet = () => mount.querySelector('[data-sheet]')!;
+    expect(sheet().textContent).toContain('Level 0 / 20');
+    expect(sheet().textContent).toContain('Damage 10');
+    expect(sheet().textContent).toContain('Need materials');
+    expect(sheet().querySelector('[data-act="upgrade"]')).toBeNull();
+    profile.giveAll(99);
+    hub.refresh();
+    click(mount.querySelector('[data-act="pick"][data-id="weapon"]') ?? mount.querySelector('[data-tab="equip"]'));
+    click(mount.querySelector('[data-act="pick"][data-id="weapon"]'));
+    click(sheet().querySelector('[data-act="upgrade"]'));
+    expect(profile.gearLevel('iron_blade')).toBe(1);
+    expect(sheet().textContent).toContain('Level 1 / 20');
+    expect(sheet().textContent).toContain('10.5');
+    profile.maxLevels();
+    hub.refresh();
+    click(mount.querySelector('[data-act="pick"][data-id="weapon"]'));
+    expect(sheet().textContent).toContain('Max level');
+  });
+
+  test('armor panel lists its four skill rewards', () => {
+    const profile = new Profile();
+    profile.unlockAll();
+    profile.equip('chest', 'fangmaw_chest');
+    const mount = document.createElement('div');
+    document.body.appendChild(mount);
+    const hub = new Hub(mount, profile, () => undefined);
+    hub.show();
+    click(mount.querySelector('[data-tab="equip"]'));
+    click(mount.querySelector('[data-act="pick"][data-id="chest"]'));
+    const lis = mount.querySelectorAll('.hub-ms li');
+    expect(lis.length).toBe(5);
+    expect(mount.querySelector('[data-sheet]')!.textContent).toContain('new');
+  });
+
+  test('weapon mechanic is explained in the gear tab', () => {
+    const mount = document.createElement('div');
+    document.body.appendChild(mount);
+    const hub = new Hub(mount, new Profile(), () => undefined);
+    hub.show();
+    click(mount.querySelector('[data-tab="equip"]'));
+    expect(mount.textContent).toContain('Flow');
+  });
+});
+
 describe('hud', () => {
   test('updates bars, warning, charge and menu callback', () => {
     const mount = document.createElement('div');
@@ -104,8 +157,16 @@ describe('hud', () => {
     expect(mount.querySelector('[data-php]')!.textContent).toBe('50');
     hud.setWarning('Pounce');
     expect(mount.querySelector('[data-warn]')!.classList.contains('on')).toBe(true);
-    hud.setCharge(0.5, 0);
-    expect(mount.querySelector('[data-charge]')!.classList.contains('on')).toBe(true);
+    hud.setWeaponHud({ kind: 'temper', name: 'Tempering', charge: 0.5, level: 0, ticks: [0.48, 1], sweet: -1 });
+    expect(mount.querySelector('[data-wbody]')!.classList.contains('live')).toBe(true);
+    expect(mount.querySelector('[data-wnote]')!.textContent).toBe('CHARGED');
+    hud.setWeaponHud({ kind: 'flow', name: 'Flow', pips: 3, max: 3, ready: true, decay: 1 });
+    expect(mount.querySelectorAll('.hud-wbody .dia.on').length).toBe(3);
+    expect(mount.querySelector('[data-wnote]')!.textContent).toBe('STRIKE READY');
+    hud.setWeaponHud({ kind: 'chain', name: 'Evasion Chain', hits: 2, steps: 4, window: 0.5, stacks: 2, maxStacks: 3, bonus: 0.3, live: true });
+    expect(mount.querySelectorAll('.hud-wbody .pip.on').length).toBe(2);
+    expect(mount.querySelectorAll('.hud-wbody .stk.on').length).toBe(2);
+    expect(mount.querySelector('[data-wnote]')!.textContent).toBe('+30% DMG');
     hud.setAilments(3, 0);
     expect(mount.querySelector('.hud-chip.poison')).not.toBeNull();
     click(mount.querySelector('[data-act="menu"]'));
