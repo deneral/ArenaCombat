@@ -103,7 +103,7 @@ describe('upgrade panel', () => {
     click(mount.querySelector('[data-tab="equip"]'));
     click(mount.querySelector('[data-act="pick"][data-id="weapon"]'));
     const sheet = () => mount.querySelector('[data-sheet]')!;
-    expect(sheet().textContent).toContain('Level 0 / 20');
+    expect(sheet().textContent).toContain('Level 1 / 20');
     expect(sheet().textContent).toContain('Damage 10');
     expect(sheet().textContent).toContain('Need materials');
     expect(sheet().querySelector('[data-act="upgrade"]')).toBeNull();
@@ -112,8 +112,8 @@ describe('upgrade panel', () => {
     click(mount.querySelector('[data-act="pick"][data-id="weapon"]') ?? mount.querySelector('[data-tab="equip"]'));
     click(mount.querySelector('[data-act="pick"][data-id="weapon"]'));
     click(sheet().querySelector('[data-act="upgrade"]'));
-    expect(profile.gearLevel('iron_blade')).toBe(1);
-    expect(sheet().textContent).toContain('Level 1 / 20');
+    expect(profile.gearLevel('iron_blade')).toBe(2);
+    expect(sheet().textContent).toContain('Level 2 / 20');
     expect(sheet().textContent).toContain('10.5');
     profile.maxLevels();
     hub.refresh();

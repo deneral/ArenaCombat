@@ -473,22 +473,22 @@ describe('upgrade flow + persistence', () => {
     const g = GEAR.find((x) => x.id === 'iron_blade')!;
     expect(pr.canUpgrade(g)).toBe(false);
     pr.giveAll(50);
-    const cost = upgradeCost(g, 1);
+    const cost = upgradeCost(g, 2);
     const before = Object.fromEntries(Object.keys(cost).map((p) => [p, pr.partCount(p)]));
     expect(pr.upgrade(g.id)).toBe(true);
-    expect(pr.gearLevel(g.id)).toBe(1);
+    expect(pr.gearLevel(g.id)).toBe(2);
     for (const [p, n] of Object.entries(cost)) expect(pr.partCount(p)).toBe(before[p] - n);
     expect(pr.loadout().damage).toBeCloseTo(10.5, 5);
   });
 
-  test('can reach level 20 and then stops; level 20 doubles the weapon', () => {
+  test('can reach level 20 and then stops; level 20 is x1.95', () => {
     const pr = new Profile();
     pr.giveAll(999);
     const g = GEAR.find((x) => x.id === 'iron_blade')!;
     for (let i = 0; i < 25; i++) pr.upgrade(g.id);
     expect(pr.gearLevel(g.id)).toBe(MAX_LEVEL);
     expect(pr.nextUpgradeCost(g)).toBeNull();
-    expect(pr.loadout().damage).toBeCloseTo(20, 5);
+    expect(pr.loadout().damage).toBeCloseTo(19.5, 5);
   });
 
   test('armor upgrades raise skill levels and unlock new skills', () => {
@@ -511,13 +511,13 @@ describe('upgrade flow + persistence', () => {
     a.giveAll(99);
     expect(a.upgrade('flame_blade')).toBe(true);
     const b = new Profile();
-    expect(b.gearLevel('flame_blade')).toBe(1);
+    expect(b.gearLevel('flame_blade')).toBe(2);
     const c = new Profile();
     expect(c.upgrade('magma_greatsword')).toBe(true);
     const fresh = new Profile();
     fresh.reset();
     expect(fresh.upgrade('magma_greatsword')).toBe(false);
-    expect(new Profile().gearLevel('flame_blade')).toBe(0);
+    expect(new Profile().gearLevel('flame_blade')).toBe(1);
   });
 
   test('dev cheat maxes every owned piece', () => {

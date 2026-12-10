@@ -1,5 +1,5 @@
 /**
- * GEAR UPGRADES — every weapon, armor piece and trinket can be raised from Lv 0 to Lv 20.
+ * GEAR UPGRADES — every weapon, armor piece and trinket can be raised from Lv 1 to Lv 20.
  *
  * Materials: each piece belongs to one monster (the one most of its forging materials come from; starter and
  * mixed gear use the shared pool). Every level is paid with materials from THAT pool only, moving up the rarity
@@ -7,7 +7,7 @@
  * legendary for the last level.
  *
  * Effects:
- *   Weapons  +5% base damage and +5% element / ailment buildup per level (x2.0 at Lv 20), identical for every class
+ *   Weapons  +5% base damage and +5% element / ailment buildup per level (x1.95 at Lv 20), identical for every class
  *   Armor / trinkets  unlock skill points at milestones: Lv 5 (+1 main skill), Lv 10 (a NEW skill), Lv 15 (+1 second
  *            skill), Lv 20 (another NEW skill and +1 main skill). Skills cap at level 5 across all gear as usual.
  */
@@ -55,17 +55,17 @@ const STEPS: [number, number][][] = [
 
 /** Materials needed to go from level (toLevel - 1) to toLevel. */
 export function upgradeCost(g: GearDef, toLevel: number): Record<PartId, number> {
-  const lvl = Math.max(1, Math.min(MAX_LEVEL, Math.round(toLevel)));
+  const lvl = Math.max(2, Math.min(MAX_LEVEL, Math.round(toLevel)));
   const pool = poolParts(gearSource(g));
   const out: Record<PartId, number> = {};
   for (const [r, n] of STEPS[lvl - 1]) out[pool[r]] = (out[pool[r]] ?? 0) + n;
   return out;
 }
 
-/** Everything needed to take a piece from Lv 0 to `toLevel`. */
+/** Everything needed to take a piece from Lv 1 to `toLevel`. */
 export function totalUpgradeCost(g: GearDef, toLevel = MAX_LEVEL): Record<PartId, number> {
   const out: Record<PartId, number> = {};
-  for (let l = 1; l <= toLevel; l++) for (const [p, n] of Object.entries(upgradeCost(g, l))) out[p] = (out[p] ?? 0) + n;
+  for (let l = 2; l <= toLevel; l++) for (const [p, n] of Object.entries(upgradeCost(g, l))) out[p] = (out[p] ?? 0) + n;
   return out;
 }
 
@@ -79,7 +79,7 @@ export interface WeaponStats {
 
 /** Weapon numbers at an upgrade level. */
 export function weaponStatsAt(g: GearDef, level: number): WeaponStats {
-  const L = Math.max(0, Math.min(MAX_LEVEL, level));
+  const L = Math.max(1, Math.min(MAX_LEVEL, level)) - 1; // steps above Lv 1
   const out: WeaponStats = { damage: r1((g.damage ?? 0) * (1 + WEAPON_DAMAGE_PER_LEVEL * L)) };
   if (g.element) out.element = { type: g.element.type, value: r1(g.element.value * (1 + WEAPON_FX_PER_LEVEL * L)) };
   if (g.status) out.status = { type: g.status.type, value: r1(g.status.value * (1 + WEAPON_FX_PER_LEVEL * L)) };

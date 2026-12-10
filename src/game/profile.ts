@@ -172,7 +172,7 @@ export class Profile {
 
   // ---------- upgrades
   gearLevel(id: string): number {
-    return this.levels[id] ?? 0;
+    return Math.max(1, this.levels[id] ?? 1);
   }
 
   /** Materials for the next level (null at max level or when not owned). */

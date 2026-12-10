@@ -158,14 +158,14 @@ describe('upgrades', () => {
     expect(MAX_LEVEL).toBe(20);
   });
 
-  test('weapons: +5% damage and +5% element / buildup per level, x2 at level 20, same for every class', () => {
+  test('weapons: +5% damage and +5% element / buildup per level, x1.95 at level 20, same for every class', () => {
     for (const g of weapons) {
-      const b = weaponStatsAt(g, 0);
+      const b = weaponStatsAt(g, 1);
       const m = weaponStatsAt(g, MAX_LEVEL);
       expect(b.damage).toBe(g.damage);
-      expect(m.damage).toBeCloseTo((g.damage ?? 0) * 2, 0);
-      if (g.element) expect(m.element!.value).toBeCloseTo(g.element.value * 2, 0);
-      if (g.status) expect(m.status!.value).toBeCloseTo(g.status.value * 2, 0);
+      expect(m.damage).toBeCloseTo((g.damage ?? 0) * 1.95, 0);
+      if (g.element) expect(m.element!.value).toBeCloseTo(g.element.value * 1.95, 0);
+      if (g.status) expect(m.status!.value).toBeCloseTo(g.status.value * 1.95, 0);
       let prev = 0;
       for (let l = 0; l <= MAX_LEVEL; l++) {
         const d = weaponStatsAt(g, l).damage;
@@ -228,5 +228,17 @@ describe('monster timing and collision data', () => {
     const out = circleGap(0, 3, circles);
     expect(out.nz).toBeCloseTo(1, 5);
     expect(localToWorld(Math.PI / 2, 0, 1).x).toBeCloseTo(1, 5);
+  });
+});
+
+describe('no gear rarity', () => {
+  test('every piece starts equal: same stats, 2 skill points, same price', () => {
+    for (const g of GEAR) {
+      if (g.slot === 'weapon') {
+        expect(g.damage).toBe(g.status ? 9 : 10);
+        if (g.element) expect(g.element.value).toBe(14);
+      } else expect(Object.values(g.skills!).reduce((a, b) => a + b, 0)).toBe(2);
+      if (Object.keys(g.cost).length) expect(Object.values(g.cost).sort()).toEqual([2, 4]);
+    }
   });
 });

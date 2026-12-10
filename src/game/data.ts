@@ -723,10 +723,9 @@ const W = (
   fx: { element?: GearDef['element']; status?: GearDef['status'] }, cost: Record<PartId, number>
 ): GearDef => ({ id, slot: 'weapon', name, desc, wtype, damage, ...fx, cost });
 
-export const GEAR: GearDef[] = [
-  // ======== WEAPON STATS ARE TIERED, NOT PER CLASS (see tests/balance.test.ts): plain 10 dmg; status 9 dmg + poison 30 /
-  // paralysis 28 / stagger 40; element 10 dmg + 14 (rare materials) or 18 (epic); legendary 12 dmg + element 22 / poison 60.
-  // Classes differ by mechanics and rhythm, never by raw numbers.
+const RAW_GEAR: GearDef[] = [
+  // ======== NO GEAR RARITY (see tests/balance.test.ts): plain / element weapons 10 dmg (+14 element); status weapons
+  // 9 dmg + poison 30 / paralysis 28 / stagger 40. Armor and trinkets: 2 skill points. Every piece costs the same.
   // ======== SWORDS & SHIELDS (balanced duelist; hold to guard, parry into Riposte)
   W('iron_blade', 'Iron Blade', 'Standard issue blade and buckler.', 'sword', 10, {}, {}),
   W('venom_fang', 'Venom Fang', 'Bathed in scorpion venom.', 'sword', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 2, stinger_tip: 1 }),
@@ -734,22 +733,22 @@ export const GEAR: GearDef[] = [
   W('flame_blade', 'Flame Blade', 'Quenched in wolf blood, burns anyway.', 'sword', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, alpha_claw: 1 }),
   W('tide_saber', 'Tide Saber', 'Cold and fluid.', 'sword', 10, { element: { type: 'water', value: 14 } }, { arcane_dust: 2, beast_sinew: 2, iron_scrap: 2 }),
   W('thunder_edge', 'Thunder Edge', 'Crackles on contact.', 'sword', 10, { element: { type: 'thunder', value: 14 } }, { core_shard: 2, granite_plate: 2, beast_sinew: 1 }),
-  W('deathstalker_blade', 'Deathstalker Blade', 'Legendary venom blade. Poison builds in two hits.', 'sword', 12, { status: { type: 'poison', value: 60 } }, { deathstalker_stinger: 1, obsidian_carapace: 2, venom_sac: 4 }),
+  W('deathstalker_blade', 'Deathstalker Blade', 'A deathstalker sting for an edge.', 'sword', 9, { status: { type: 'poison', value: 30 } }, { deathstalker_stinger: 1, obsidian_carapace: 2, venom_sac: 4 }),
   W('tempest_blade', 'Tempest Blade', 'A Stormdrake fang set in brass.', 'sword', 10, { element: { type: 'thunder', value: 14 } }, { fulgur_spine: 1, arc_fang: 2, storm_scale: 3 }),
 
   // ======== DAGGERS (fast 4-hit combo, short reach)
   W('hunter_daggers', "Hunter's Daggers", 'Light twin blades. Fast and plain.', 'dagger', 10, {}, { wolf_pelt: 3, iron_scrap: 2 }),
   W('viper_fangs', 'Viper Fangs', 'Every cut leaves venom behind.', 'dagger', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 2, sharp_fang: 2, stinger_tip: 1 }),
   W('ember_claws', 'Ember Claws', 'Glowing alpha claws, lashed to the grip.', 'dagger', 10, { element: { type: 'fire', value: 14 } }, { alpha_claw: 2, sharp_fang: 3, wolf_pelt: 2 }),
-  W('moonfang_daggers', 'Moonfang Daggers', 'Legendary. Lightning dances along the edge.', 'dagger', 12, { element: { type: 'thunder', value: 22 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
+  W('moonfang_daggers', 'Moonfang Daggers', 'Lightning dances along the edge.', 'dagger', 10, { element: { type: 'thunder', value: 14 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
   W('sawclaw_fangs', 'Sawclaw Fangs', 'Mantis scythes ground to twin daggers.', 'dagger', 9, { status: { type: 'paralysis', value: 28 } }, { razor_limb: 2, serrated_chitin: 3, wing_case: 1 }),
 
   // ======== GREAT SWORDS (slow, tap = swing, hold = charge)
   W('ironbound_greatsword', 'Ironbound Greatsword', 'Slab of iron on a long grip.', 'greatsword', 10, {}, { rubble_chunk: 4, iron_scrap: 3, granite_plate: 1 }),
   W('granite_crusher', 'Granite Crusher', 'Crushing weight. Breaks posture.', 'greatsword', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, core_shard: 2, rubble_chunk: 4 }),
-  W('cinderbreaker', 'Cinderbreaker', 'Forged around a drake crest.', 'greatsword', 10, { element: { type: 'fire', value: 18 } }, { molten_crown: 1, flame_gland: 2, ash_scale: 4 }),
-  W('magma_greatsword', 'Magma Greatsword', 'Still molten at the core.', 'greatsword', 10, { element: { type: 'fire', value: 18 } }, { magma_heart: 1, core_shard: 2, granite_plate: 3 }),
-  W('tidebreaker', 'Tidebreaker', 'Heavy as a wave.', 'greatsword', 10, { element: { type: 'water', value: 18 } }, { arcane_dust: 3, wyrm_scale: 1, granite_plate: 3 }),
+  W('cinderbreaker', 'Cinderbreaker', 'Forged around a drake crest.', 'greatsword', 10, { element: { type: 'fire', value: 14 } }, { molten_crown: 1, flame_gland: 2, ash_scale: 4 }),
+  W('magma_greatsword', 'Magma Greatsword', 'Still molten at the core.', 'greatsword', 10, { element: { type: 'fire', value: 14 } }, { magma_heart: 1, core_shard: 2, granite_plate: 3 }),
+  W('tidebreaker', 'Tidebreaker', 'Heavy as a wave.', 'greatsword', 10, { element: { type: 'water', value: 14 } }, { arcane_dust: 3, wyrm_scale: 1, granite_plate: 3 }),
 
   // ======== SPEARS (long reach, one precise poke; perfect dodges become Counter-Thrusts)
   W('sentinel_pike', 'Sentinel Pike', 'Honest wall pike. Poke from safety.', 'spear', 10, {}, { iron_scrap: 3, beast_sinew: 2 }),
@@ -764,13 +763,13 @@ export const GEAR: GearDef[] = [
   W('fanglash', 'Fanglash', 'Wolf fangs sewn along the lash.', 'whip', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 3, wolf_pelt: 3, alpha_claw: 1 }),
   W('scorpion_cord', 'Scorpion Cord', 'Drips venom from the sac in the grip.', 'whip', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 3, stinger_tip: 1 }),
   W('stonebreaker', 'Stonebreaker', 'A granite fist on a chain. Trips anything.', 'whip', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, rubble_chunk: 3, core_shard: 2 }),
-  W('thunderlash', 'Thunderlash', 'Legendary storm lash. The crack echoes for miles.', 'whip', 12, { element: { type: 'thunder', value: 22 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
-  W('tide_lash', 'Tide Lash', 'Wet, heavy, endless.', 'whip', 10, { element: { type: 'water', value: 18 } }, { wyrm_scale: 1, arcane_dust: 2, beast_sinew: 3 }),
+  W('thunderlash', 'Thunderlash', 'Storm lash. The crack echoes for miles.', 'whip', 10, { element: { type: 'thunder', value: 14 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
+  W('tide_lash', 'Tide Lash', 'Wet, heavy, endless.', 'whip', 10, { element: { type: 'water', value: 14 } }, { wyrm_scale: 1, arcane_dust: 2, beast_sinew: 3 }),
 
   // ======== LONGBOWS (ranged; tap = quick shot, hold = draw, Deadeye rewards distance)
   W('hunters_bow', "Hunter's Bow", 'Honest yew. Snap shots all day.', 'bow', 10, {}, { wolf_pelt: 3, beast_sinew: 2, iron_scrap: 1 }),
   W('ember_bow', 'Ember Bow', 'Limbs of charred heartwood.', 'bow', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, arcane_dust: 2 }),
-  W('storm_bow', 'Storm Bow', 'A core shard powers every shot.', 'bow', 10, { element: { type: 'thunder', value: 18 } }, { magma_heart: 1, core_shard: 3, granite_plate: 3 }),
+  W('storm_bow', 'Storm Bow', 'A core shard powers every shot.', 'bow', 10, { element: { type: 'thunder', value: 14 } }, { magma_heart: 1, core_shard: 3, granite_plate: 3 }),
   W('stingbow', 'Stingbow', 'Paralysis venom on every arrowhead.', 'bow', 9, { status: { type: 'paralysis', value: 28 } }, { venom_sac: 4, chitin_scrap: 3, stinger_tip: 2 }),
   W('mist_bow', 'Mist Bow', 'Arrows leave a fading fog.', 'bow', 10, { element: { type: 'water', value: 14 } }, { wing_case: 2, arcane_dust: 2, beast_sinew: 2 }),
 
@@ -785,9 +784,33 @@ export const GEAR: GearDef[] = [
   { id: 'titan_charm', slot: 'trinket', name: 'Titan Charm', desc: 'For stagger builds.', skills: { stagger_up: 2, counter_boost: 1 }, cost: { rubble_chunk: 3, granite_plate: 2 } },
   { id: 'phantom_charm', slot: 'trinket', name: 'Phantom Charm', desc: 'Dodge masters.', skills: { evade_extender: 2, counter_boost: 1 }, cost: { sharp_fang: 2, beast_sinew: 2 } },
   { id: 'vital_charm', slot: 'trinket', name: 'Vital Charm', desc: 'Tough as nails.', skills: { health_boost: 2, defense_up: 1 }, cost: { wolf_pelt: 3, beast_sinew: 1 } },
-  { id: 'wyrm_charm', slot: 'trinket', name: 'Wyrm Charm', desc: 'Epic all-rounder.', skills: { attack_up: 2, element_up: 2, defense_up: 1 }, cost: { wyrm_scale: 2, arcane_dust: 2 } },
-  { id: 'elder_charm', slot: 'trinket', name: 'Elder Charm', desc: 'Legendary. Masters of the arena wear this.', skills: { attack_up: 3, counter_boost: 2, evade_extender: 2 }, cost: { elder_essence: 1, packlord_mane: 1, obsidian_carapace: 1 } },
+  { id: 'wyrm_charm', slot: 'trinket', name: 'Wyrm Charm', desc: 'All-rounder.', skills: { attack_up: 2, element_up: 2, defense_up: 1 }, cost: { wyrm_scale: 2, arcane_dust: 2 } },
+  { id: 'elder_charm', slot: 'trinket', name: 'Elder Charm', desc: 'Masters of the arena wear this.', skills: { attack_up: 3, counter_boost: 2, evade_extender: 2 }, cost: { elder_essence: 1, packlord_mane: 1, obsidian_carapace: 1 } },
 ];
+
+/** Same strength: two skill points, kept on the piece's two leading skills. */
+function evenSkills(skills: SkillPoints): SkillPoints {
+  const [a, b] = Object.keys(skills) as SkillId[];
+  return b ? { [a]: 1, [b]: 1 } : { [a]: 2 };
+}
+
+/** Same price: 4 common + 2 uncommon from the monster the piece belongs to. */
+function evenCost(cost: Record<PartId, number>): Record<PartId, number> {
+  if (!Object.keys(cost).length) return cost; // starter
+  const count: Partial<Record<MaterialSource, number>> = {};
+  for (const [p, n] of Object.entries(cost)) count[PARTS[p].source] = (count[PARTS[p].source] ?? 0) + n;
+  const entries = Object.entries(count) as [MaterialSource, number][];
+  // most used source wins; ties go to a monster over the shared pool
+  const [source] = entries.sort((x, y) => y[1] - x[1] || Number(x[0] === 'shared') - Number(y[0] === 'shared'))[0];
+  const of = (r: Rarity) => PART_ORDER.find((id) => PARTS[id].source === source && PARTS[id].rarity === r)!;
+  return { [of('common')]: 4, [of('uncommon')]: 2 };
+}
+
+export const GEAR: GearDef[] = RAW_GEAR.map((g) => ({
+  ...g,
+  ...(g.skills ? { skills: evenSkills(g.skills) } : {}),
+  cost: evenCost(g.cost),
+}));
 
 export function gearById(id: string): GearDef | undefined {
   return GEAR.find((g) => g.id === id);
