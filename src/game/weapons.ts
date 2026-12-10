@@ -153,35 +153,63 @@ function buildWhip(tint: number | null): THREE.Group {
   return g;
 }
 
-/** Longbow: leather riser, two recurved limbs of tapered cylinders, brass nocks, a taut string. Held vertical (+Y). */
+/** Recurve longbow. +Y = limbs, +Z = toward the target; the string sits behind the grip (-Z). */
 function buildBow(tint: number | null): THREE.Group {
   const g = new THREE.Group();
   const M = mats(tint);
-  meshAt(new THREE.CylinderGeometry(0.036, 0.036, 0.2, 10), M.leather, 0, 0, 0, g); // riser / grip
-  // limbs: three tapered segments each, bending away and slightly forward (recurve)
-  const seg = (y: number, z: number, rz: number) => {
-    const m = meshAt(new THREE.CylinderGeometry(0.015 * (1 - Math.abs(y) * 0.4), 0.019 * (1 - Math.abs(y) * 0.4), 0.42, 8), M.steel, 0, y, z, g);
-    m.rotation.z = rz;
-    return m;
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8a4f24, roughness: 0.55, emissive: tint ?? 0x1c0d04, emissiveIntensity: tint ? 0.3 : 0.5 });
+  const horn = new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.4 });
+  const V = (y: number, z: number) => new THREE.Vector3(0, y, z);
+  meshAt(new THREE.CylinderGeometry(0.034, 0.034, 0.18, 12), M.leather, 0, 0, 0, g);
+  for (const y of [-0.1, 0.1]) meshAt(new THREE.CylinderGeometry(0.042, 0.042, 0.035, 12), M.brass, 0, y, 0, g);
+  const limbs = [1, -1].map((s) => {
+    const limb = new THREE.Group();
+    limb.position.y = s * 0.11;
+    const curve = new THREE.CatmullRomCurve3([V(0, 0), V(s * 0.22, 0.02), V(s * 0.48, -0.07), V(s * 0.68, -0.17), V(s * 0.8, -0.13), V(s * 0.86, -0.07)]);
+    // flat, tapering limb: five tube slices of shrinking width
+    for (let i = 0; i < 5; i++) {
+      const part = new THREE.CatmullRomCurve3(Array.from({ length: 5 }, (_, j) => curve.getPoint((i + j / 4) / 5)));
+      const m = meshAt(new THREE.TubeGeometry(part, 6, 0.026 - i * 0.0036, 8), i === 4 ? horn : wood, 0, 0, 0, limb);
+      m.scale.x = 1.7;
+    }
+    meshAt(new THREE.SphereGeometry(0.017, 8, 6), M.brass, 0, s * 0.86, -0.07, limb);
+    g.add(limb);
+    return limb;
+  });
+  const halves = [0, 1].map(() => meshAt(new THREE.CylinderGeometry(0.004, 0.004, 1, 5), horn, 0, 0, 0, g));
+  const arrow = buildArrow(tint);
+  arrow.scale.set(1.3, 1.3, 1.3);
+  g.add(arrow);
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xffc233, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), glowMat);
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.012, 6, 32, Math.PI * 1.6), glowMat);
+  g.add(glow, halo);
+
+  /** draw 0..1 pulls the string and flexes the limbs; level 1 = glowing head, 2 = red head + spinning halo. */
+  g.userData.setDraw = (draw: number, level: number, time: number) => {
+    const bend = 0.2 * draw;
+    limbs[0].rotation.x = -bend;
+    limbs[1].rotation.x = bend;
+    const tipY = 0.11 + 0.86 * Math.cos(bend) - 0.07 * Math.sin(bend);
+    const tipZ = -0.86 * Math.sin(bend) - 0.07 * Math.cos(bend);
+    const nockZ = tipZ - draw * 0.34;
+    halves.forEach((h, i) => {
+      const s = i ? -1 : 1;
+      const d = V(s * tipY, tipZ - nockZ);
+      h.scale.y = d.length();
+      h.position.set(0, (s * tipY) / 2, (tipZ + nockZ) / 2);
+      h.quaternion.setFromUnitVectors(V(1, 0), d.normalize());
+    });
+    arrow.visible = draw > 0;
+    arrow.position.z = nockZ + 0.39;
+    glow.visible = level >= 0;
+    halo.visible = level >= 1;
+    glow.position.z = halo.position.z = nockZ + 0.85;
+    glowMat.color.setHex(level >= 1 ? 0xff4a20 : 0xffc233);
+    glow.scale.setScalar((level >= 1 ? 1.5 : 1) * (1 + 0.2 * Math.sin(time * 14)));
+    halo.rotation.z = time * 9;
   };
-  seg(0.3, 0.01, 0.18);
-  seg(0.66, 0.045, 0.55);
-  seg(0.92, 0.13, 0.95);
-  seg(-0.3, 0.01, -0.18 + Math.PI); // rz offset by PI flips the cylinder downward
-  seg(-0.66, 0.045, -0.55 + Math.PI);
-  seg(-0.92, 0.13, -0.95 + Math.PI);
-  meshAt(new THREE.SphereGeometry(0.028, 8, 6), M.brass, 0, 0.84, 0.16, g); // upper nock
-  meshAt(new THREE.SphereGeometry(0.028, 8, 6), M.brass, 0, -0.84, 0.16, g); // lower nock
-  const string = meshAt(new THREE.CylinderGeometry(0.004, 0.004, 1.68, 6), M.dark, 0, 0, 0.165, g); // string
-  string.rotation.z = 0; // nocks sit forward of the grip, string spans them
-  if (tint !== null) {
-    const aura = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.02, 0.02, 1.75, 8),
-      new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.2, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    aura.position.set(0, 0, 0.02);
-    g.add(aura);
-  }
+  g.userData.setDraw(0, -1, 0);
   return g;
 }
 

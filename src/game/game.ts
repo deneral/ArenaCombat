@@ -30,6 +30,8 @@ import { holdsButton } from './data';
 import { installTheme } from './theme';
 import { pointInArc, pointInLunge, pointInCircle } from './combat-math';
 import { buildArrow } from './weapons';
+import { Aim } from './aim';
+import { Reticle } from './reticle';
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -77,7 +79,18 @@ export class Game {
   private fps = 60;
   private debugTimer = 0;
 
-  /** Arrows in flight (longbow). Aim locks at release, exactly like enemy attacks. */
+  private aim = new Aim();
+  private reticle!: Reticle;
+  private enemyTop = 2;
+  private onAimMouse = (e: MouseEvent) => {
+    if (this.roundState === 'fighting' && this.player.weaponClass.ranged && performance.now() - this.lastTouchAt > 600) {
+      this.aim.turn(-e.movementX * 0.004, -e.movementY * 0.003);
+    }
+  };
+  /** iOS grants motion access only from a gesture. */
+  private onGesture = () => { if (this.roundState === 'fighting' && this.player.weaponClass.ranged) this.aim.enable(); };
+
+  /** Arrows in flight (longbow). Aim locks at release. */
   private arrows: {
     group: THREE.Group;
     pos: THREE.Vector3;
@@ -123,7 +136,11 @@ export class Game {
 
     installTheme();
     this.hud = new Hud(mount, { onMenu: () => this.openHub(null) });
-    this.hub = new Hub(mount, this.profile, (id) => this.startFight(id));
+    this.hub = new Hub(mount, this.profile, (id) => { this.startFight(id); this.onGesture(); });
+    this.reticle = new Reticle(mount, () => { this.aim.enable(); this.aim.recenter(this.player.pos, this.enemy.pos); });
+    window.addEventListener('mousemove', this.onAimMouse);
+    window.addEventListener('click', this.onGesture);
+    window.addEventListener('touchend', this.onGesture);
     this.dbg = new DebugOverlay(mount, this.scene, this.devHost());
 
     // ---- entities ----
@@ -131,6 +148,12 @@ export class Game {
       onAttackActive: () => this.onPlayerAttackActive(),
       onDodgeStart: () => this.onPlayerDodgeStart(),
       onInvulnChange: () => undefined,
+      onChargeLevel: (level) => {
+        if (!this.player.weaponClass.ranged || level < 0) return;
+        this.audio.chargeLevel(level);
+        navigator.vibrate?.(level ? [30, 40, 60] : 30);
+        this.fx.ring(this.player.pos.clone(), 1.2 + level, 0.35, level ? 0xff4a20 : 0xffc233, 0.2);
+      },
     });
     this.enemy = new Enemy(this.scene, this.telegraphs, this.audio, () => this.simTime);
 
@@ -176,7 +199,7 @@ export class Game {
       if (!t) return;
       const dx = t.clientX - st.x;
       const dy = t.clientY - st.y;
-      if (Math.hypot(dx, dy) >= 28) {
+      if (Math.hypot(dx, dy) >= (st.holding && this.player.weaponClass.ranged ? 70 : 28)) {
         st.swiped = true;
         this.lastTouchAt = performance.now();
         this.player.cancelHold();
@@ -262,6 +285,7 @@ export class Game {
 
     // ---- hub: no simulation, just keep the arena rendered behind the UI ----
     if (this.roundState === 'hub') {
+      this.reticle.update(false, -1, [], false, 0);
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -290,6 +314,10 @@ export class Game {
       this.touch.holding = true;
       this.player.beginHold();
     }
+    const ranged = !!this.player.weaponClass.ranged;
+    // no gyroscope / mouse: keep tracking the monster
+    if (ranged && !this.aim.manual) this.aim.recenter(this.player.pos, this.enemy.pos);
+    this.player.aimYaw = ranged ? this.aim.yaw : null;
     const pa = this.player.attackPhase;
     this.player.update(dt, this.enemy.pos, this.enemy.radius, (x, z) => this.enemy.bodyGap(x, z));
     const idleEnemy = this.enemy.state === 'idle' || this.enemy.state === 'position';
@@ -322,9 +350,12 @@ export class Game {
     this.fx.update(dt);
 
     // ---- camera / HUD / debug (real time) ----
+    this.camCtl.aim = ranged ? this.aim : null;
+    this.camCtl.zoom = ranged && this.player.attackPhase === 'charge' ? [0.95, 0.89, 0.82][this.player.chargeLevel + 1] : 1;
     this.camCtl.update(rdt, this.player.pos, this.enemy.pos, this.timeScale < 1 ? 0.985 : 1);
     this.hud.update(rdt);
     this.hudTick();
+    this.reticleTick(ranged);
     this.dbg.tick(rdt);
     this.debugTick(rdt);
 
@@ -425,6 +456,37 @@ export class Game {
     void H;
   }
 
+  /** First thing under the screen centre: monster, ground, or max range. */
+  private aimPoint(): { point: THREE.Vector3; onEnemy: boolean } {
+    this.camera.updateMatrixWorld();
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const p = this.camera.position.clone().addScaledVector(dir, 3.8); // start past the player
+    for (let d = 0; d < CONFIG.bow.maxDist; d += 0.2) {
+      if (!this.enemy.dead && !this.enemy.burrowed && p.y <= this.enemyTop && this.enemy.bodyGap(p.x, p.z).gap <= 0.1) {
+        return { point: p, onEnemy: true };
+      }
+      if (p.y <= 0.05) break;
+      p.addScaledVector(dir, 0.2);
+    }
+    return { point: p, onEnemy: false };
+  }
+
+  private reticleTick(ranged: boolean): void {
+    const on = ranged && this.roundState === 'fighting';
+    if (!on) return this.reticle.update(false, -1, [], false, 0);
+    this.enemyTop = this.enemy.top();
+    const e = this.enemy.pos;
+    const rel = Math.atan2(e.x - this.player.pos.x, e.z - this.player.pos.z) - this.aim.yaw;
+    const d = Math.atan2(Math.sin(rel), Math.cos(rel));
+    this.reticle.update(
+      true,
+      this.player.attackPhase === 'charge' ? this.player.chargeT : -1,
+      this.player.weaponClass.charge!.levels.map((l) => l.time),
+      this.aimPoint().onEnemy,
+      Math.abs(d) > 0.45 ? (d > 0 ? -1 : 1) : 0,
+    );
+  }
+
   /** Arrows in flight: straight line, aim locked at release; Deadeye scores range, shoves punish point-blank. */
   private updateArrows(dt: number): void {
     const B = CONFIG.bow;
@@ -432,12 +494,18 @@ export class Game {
     for (let i = this.arrows.length - 1; i >= 0; i--) {
       const a = this.arrows[i];
       const step = B.arrowSpeed * dt;
-      a.travelled += step;
-      a.pos.addScaledVector(a.dir, step);
+      // sub-steps so a fast arrow cannot skip through a thin body part
+      const n = Math.max(1, Math.ceil(step / 0.2));
+      let hit = false;
+      for (let k = 0; k < n && !hit; k++) {
+        a.travelled += step / n;
+        a.pos.addScaledVector(a.dir, step / n);
+        hit = !this.enemy.dead && !this.enemy.burrowed && a.pos.y <= this.enemyTop + B.arrowRadius
+          && this.enemy.bodyGap(a.pos.x, a.pos.z).gap <= B.arrowRadius;
+        if (a.pos.y <= 0) break;
+      }
       a.group.position.copy(a.pos);
-
-      const hit = !this.enemy.dead && !this.enemy.burrowed && this.enemy.bodyGap(a.pos.x, a.pos.z).gap <= B.arrowRadius;
-      const wall = Math.hypot(a.pos.x, a.pos.z) >= CONFIG.arena.radius - 0.25;
+      const wall = a.pos.y <= 0 || Math.hypot(a.pos.x, a.pos.z) >= CONFIG.arena.radius - 0.25;
       if (hit) {
         // Deadeye: drawn shots from afar are Longshots (+damage); arrows shoved home up close lose damage
         const dist = Math.hypot(this.enemy.pos.x - this.player.pos.x, this.enemy.pos.z - this.player.pos.z);
@@ -455,11 +523,11 @@ export class Game {
             label = 'SHOVE';
           }
         }
-        this.playerHitEnemy(mult, statusMult, label, a.pos.clone().setY(1.15));
+        this.playerHitEnemy(mult, statusMult, label, a.pos.clone());
       }
       if (hit || wall || a.travelled >= B.maxDist) {
         if (!hit && (wall || a.travelled >= B.maxDist)) {
-          this.fx.sparks(a.pos.clone().setY(1.05), 4, 'white');
+          this.fx.sparks(a.pos.clone(), 4, 'white');
         }
         this.scene.remove(a.group);
         a.group.traverse((o) => {
@@ -631,10 +699,11 @@ export class Game {
     const H = this.player.currentHit;
     const wc = this.player.weaponClass.id;
     if (wc === 'bow') {
-      // arrows fly where the monster stood at release (locked aim, like the monsters' own attacks)
+      // arrows fly to whatever is under the aim pointer at release
       const origin = this.player.pos.clone().addScaledVector(fwd, 0.5);
       origin.y = 1.12;
-      const dir = new THREE.Vector3(this.enemy.pos.x - origin.x, 0, this.enemy.pos.z - origin.z).normalize();
+      this.enemyTop = this.enemy.top();
+      const dir = this.aimPoint().point.sub(origin).normalize();
       const group = buildArrow(weaponTint(this.profile.loadout()));
       group.position.copy(origin);
       group.lookAt(origin.clone().add(dir));
@@ -844,6 +913,7 @@ export class Game {
     this.timeScale = 1;
     this.player.reset(0, -5.6);
     this.enemy.reset(0, 5.6);
+    this.aim.recenter(this.player.pos, this.enemy.pos);
     this.fx.clear();
     this.clearArrows();
     this.telegraphs.clear();
@@ -973,6 +1043,11 @@ export class Game {
     this.player.dispose(this.scene);
     this.enemy.dispose(this.scene);
     this.arena.dispose();
+    window.removeEventListener('mousemove', this.onAimMouse);
+    window.removeEventListener('click', this.onGesture);
+    window.removeEventListener('touchend', this.onGesture);
+    this.aim.dispose();
+    this.reticle.dispose();
     this.hud.dispose();
     this.hub.dispose();
     this.dbg.dispose();

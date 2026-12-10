@@ -110,6 +110,12 @@ export class AudioEngine {
     this.noise(0.1, 0.05, 'bandpass', 1600, 700);
   }
 
+  /** Bow reached a draw level: one note, then a higher double. */
+  chargeLevel(level: number): void {
+    this.tone(level ? 990 : 660, level ? 990 : 660, 0.12, 0.2, 'triangle');
+    if (level) this.tone(1480, 1480, 0.2, 0.2, 'triangle', 0.08);
+  }
+
   /** Dodge movement (whoosh). */
   dodge(): void {
     this.noise(0.22, 0.13, 'bandpass', 900, 2600);

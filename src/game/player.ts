@@ -108,6 +108,8 @@ export class Player {
   private holdT = 0;
   chargeT = 0;
   chargeLevel = -1; // -1 = not yet charged
+  /** Ranged aim heading; null = face the enemy. */
+  aimYaw: number | null = null;
   private releaseMode: 'step' | 'charged' = 'step';
 
   // input buffers (real-time expiry, consumed by state machine)
@@ -621,7 +623,7 @@ export class Player {
 
     // face the enemy (smooth) — combat stance
     const face = Math.atan2(enemyPos.x - this.pos.x, enemyPos.z - this.pos.z);
-    this.group.rotation.y = face;
+    this.group.rotation.y = this.aimYaw ?? face;
 
     this.updateDodge(dt);
     this.updateAttack(dt, enemyPos);
@@ -845,6 +847,21 @@ export class Player {
     const r = this.preview ?? this.anim.update(dt, this.buildAnimInput());
     applyResolved(this.body, r);
     if (this.rig) placeWeapon(this.rig, r, this.body.quaternion, r.wa, r.wb);
+    const setDraw = this.rig?.main.userData.setDraw as ((d: number, l: number, t: number) => void) | undefined;
+    if (setDraw) {
+      const ch = this.weaponClass.charge!;
+      const full = ch.levels[ch.levels.length - 1].time;
+      let draw = 0;
+      let level = -1;
+      if (this.attackPhase === 'charge') {
+        draw = Math.max(0.05, Math.min(1, this.chargeT / full));
+        level = this.chargeLevel;
+      } else if (this.attackPhase === 'windup') {
+        level = this.releaseMode === 'charged' ? this.releaseLevel : -1;
+        draw = level >= 1 ? 1 : level === 0 ? 0.55 : 0.35;
+      }
+      setDraw(draw, level, performance.now() / 1000);
+    }
 
     // emissive flash (hurt, charge heat, counter ready); resting look is the plain white capsule
     if (r.glow > 0.01) {

@@ -268,6 +268,11 @@ export class Enemy {
   }
 
   /** Distance from a point to the nearest body surface (negative = inside) + push-out direction. */
+  /** Height of the model, for arrows aimed in 3D. */
+  top(): number {
+    return new THREE.Box3().setFromObject(this.rig.root).max.y;
+  }
+
   bodyGap(x: number, z: number): { gap: number; nx: number; nz: number } {
     const c = this.bodyCircles();
     if (!c.length) return { gap: Infinity, nx: 0, nz: 1 };

@@ -95,18 +95,32 @@ export class CameraController {
     return { pos: desiredPos, look };
   }
 
+  /** Set while a ranged weapon aims: the screen centre IS the aim. */
+  aim: { yaw: number; pitch: number } | null = null;
+  /** Narrower FOV as the bow draws. */
+  zoom = 1;
+
   /** dt here is REAL time — the camera stays smooth during hitstop/slow-mo. */
   update(rdt: number, player: THREE.Vector3, enemy: THREE.Vector3, targetFovMult = 1): void {
     const C = CONFIG.camera;
     this.time += rdt;
 
     const { pos: dPos, look: dLook } = this.desired(player, enemy);
+    const a = this.aim;
+    if (a) {
+      const fx = Math.sin(a.yaw);
+      const fz = Math.cos(a.yaw);
+      dPos.set(player.x - fx * 3.6 - fz * 0.75, Math.max(0.9, 2.5 - a.pitch * 1.5), player.z - fz * 3.6 + fx * 0.75);
+      const c = Math.cos(a.pitch) * 10;
+      dLook.set(dPos.x + fx * c, dPos.y + Math.sin(a.pitch) * 10, dPos.z + fz * c);
+    }
 
     // frame-rate independent exponential damping
     const kPos = 1 - Math.exp(-C.posDamp * rdt);
     const kLook = 1 - Math.exp(-C.lookDamp * rdt);
-    this.pos.lerp(dPos, kPos);
-    this.look.lerp(dLook, kLook);
+    // aiming must not lag behind the gyroscope
+    this.pos.lerp(dPos, a ? 1 - Math.exp(-25 * rdt) : kPos);
+    this.look.lerp(dLook, a ? 1 - Math.exp(-30 * rdt) : kLook);
 
     // trauma shake (decays quadratically; offsets are small)
     this.trauma = Math.max(0, this.trauma - rdt * 1.9);
@@ -120,7 +134,7 @@ export class CameraController {
 
     // FOV kick (perfect dodge) — decays fast
     this.fovKick = Math.max(0, this.fovKick - rdt * 26);
-    const targetFov = (this.baseFov + this.fovKick) * targetFovMult;
+    const targetFov = (this.baseFov + this.fovKick) * targetFovMult * this.zoom;
     if (Math.abs(this.cam.fov - targetFov) > 0.05) {
       this.cam.fov = targetFov;
       this.cam.updateProjectionMatrix();
