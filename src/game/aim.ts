@@ -1,7 +1,10 @@
-/** Ranged aiming: gyroscope (deviceorientation deltas), mouse on desktop, soft enemy tracking when neither exists. */
+/** Semi-automatic ranged aim: locked on the monster; gyroscope (or mouse) nudges a small offset around it. */
 import * as THREE from 'three';
 
 const RAD = Math.PI / 180;
+export const MAX_YAW = 0.16;
+export const MAX_PITCH = 0.11;
+const GAIN = 0.6; // phone degrees -> aim degrees
 const FLIP = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2); // look out of the phone's back
 
 /** Where the back of the phone points. Independent of screen rotation (roll). */
@@ -12,10 +15,9 @@ export function deviceLook(alpha: number, beta: number, gamma: number): { yaw: n
 }
 
 export class Aim {
-  yaw = 0; // same convention as player facing: atan2(x, z)
-  pitch = -0.1;
-  /** True once a gyroscope or mouse has driven the aim. */
-  manual = false;
+  /** Offset from the monster (rad). + yaw = left, + pitch = up. */
+  yaw = 0;
+  pitch = 0;
   private last: { yaw: number; pitch: number } | null = null;
   private listening = false;
 
@@ -44,14 +46,13 @@ export class Aim {
   }
 
   turn(dYaw: number, dPitch: number): void {
-    this.manual = true;
-    this.yaw += dYaw;
-    this.pitch = THREE.MathUtils.clamp(this.pitch + dPitch, -0.55, 0.6);
+    this.yaw = THREE.MathUtils.clamp(this.yaw + dYaw * GAIN, -MAX_YAW, MAX_YAW);
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dPitch * GAIN, -MAX_PITCH, MAX_PITCH);
   }
 
-  recenter(from: THREE.Vector3, to: THREE.Vector3): void {
-    this.yaw = Math.atan2(to.x - from.x, to.z - from.z);
-    this.pitch = -0.1;
+  recenter(): void {
+    this.yaw = 0;
+    this.pitch = 0;
   }
 
   dispose(): void {

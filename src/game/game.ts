@@ -127,6 +127,8 @@ export class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.domElement.style.display = 'block';
     mount.appendChild(this.renderer.domElement);
+    // iOS: stops the long-press loupe / selection (game input listens on window and still fires)
+    this.renderer.domElement.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
 
     this.camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, window.innerWidth / window.innerHeight, 0.1, 120);
     this.arena = buildArena(this.scene);
@@ -137,7 +139,7 @@ export class Game {
     installTheme();
     this.hud = new Hud(mount, { onMenu: () => this.openHub(null) });
     this.hub = new Hub(mount, this.profile, (id) => { this.startFight(id); this.onGesture(); });
-    this.reticle = new Reticle(mount, () => { this.aim.enable(); this.aim.recenter(this.player.pos, this.enemy.pos); });
+    this.reticle = new Reticle(mount, () => { this.aim.enable(); this.aim.recenter(); });
     window.addEventListener('mousemove', this.onAimMouse);
     window.addEventListener('click', this.onGesture);
     window.addEventListener('touchend', this.onGesture);
@@ -285,7 +287,7 @@ export class Game {
 
     // ---- hub: no simulation, just keep the arena rendered behind the UI ----
     if (this.roundState === 'hub') {
-      this.reticle.update(false, -1, [], false, 0);
+      this.reticle.update(false, -1, [], false);
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -315,9 +317,9 @@ export class Game {
       this.player.beginHold();
     }
     const ranged = !!this.player.weaponClass.ranged;
-    // no gyroscope / mouse: keep tracking the monster
-    if (ranged && !this.aim.manual) this.aim.recenter(this.player.pos, this.enemy.pos);
-    this.player.aimYaw = ranged ? this.aim.yaw : null;
+    this.player.aimYaw = ranged
+      ? Math.atan2(this.enemy.pos.x - this.player.pos.x, this.enemy.pos.z - this.player.pos.z) + this.aim.yaw
+      : null;
     const pa = this.player.attackPhase;
     this.player.update(dt, this.enemy.pos, this.enemy.radius, (x, z) => this.enemy.bodyGap(x, z));
     const idleEnemy = this.enemy.state === 'idle' || this.enemy.state === 'position';
@@ -350,8 +352,6 @@ export class Game {
     this.fx.update(dt);
 
     // ---- camera / HUD / debug (real time) ----
-    this.camCtl.aim = ranged ? this.aim : null;
-    this.camCtl.zoom = ranged && this.player.attackPhase === 'charge' ? [0.95, 0.89, 0.82][this.player.chargeLevel + 1] : 1;
     this.camCtl.update(rdt, this.player.pos, this.enemy.pos, this.timeScale < 1 ? 0.985 : 1);
     this.hud.update(rdt);
     this.hudTick();
@@ -456,11 +456,20 @@ export class Game {
     void H;
   }
 
-  /** First thing under the screen centre: monster, ground, or max range. */
-  private aimPoint(): { point: THREE.Vector3; onEnemy: boolean } {
+  /** Direction from the camera to the pointer: the monster's middle, nudged by the aim offset. */
+  private aimDir(): THREE.Vector3 {
     this.camera.updateMatrixWorld();
-    const dir = this.camera.getWorldDirection(new THREE.Vector3());
-    const p = this.camera.position.clone().addScaledVector(dir, 3.8); // start past the player
+    const dir = new THREE.Vector3(this.enemy.pos.x, this.enemyTop * 0.5, this.enemy.pos.z).sub(this.camera.position).normalize();
+    const up = new THREE.Vector3(0, 1, 0);
+    const right = dir.clone().cross(up).normalize();
+    return dir.applyAxisAngle(right, this.aim.pitch).applyAxisAngle(up, this.aim.yaw);
+  }
+
+  /** First thing under the pointer: monster, ground, or max range. */
+  private aimPoint(): { point: THREE.Vector3; onEnemy: boolean } {
+    const dir = this.aimDir();
+    const start = Math.max(0, this.camera.position.distanceTo(this.player.pos) - 0.5);
+    const p = this.camera.position.clone().addScaledVector(dir, start);
     for (let d = 0; d < CONFIG.bow.maxDist; d += 0.2) {
       if (!this.enemy.dead && !this.enemy.burrowed && p.y <= this.enemyTop && this.enemy.bodyGap(p.x, p.z).gap <= 0.1) {
         return { point: p, onEnemy: true };
@@ -473,17 +482,16 @@ export class Game {
 
   private reticleTick(ranged: boolean): void {
     const on = ranged && this.roundState === 'fighting';
-    if (!on) return this.reticle.update(false, -1, [], false, 0);
+    if (!on) return this.reticle.update(false, -1, [], false);
     this.enemyTop = this.enemy.top();
-    const e = this.enemy.pos;
-    const rel = Math.atan2(e.x - this.player.pos.x, e.z - this.player.pos.z) - this.aim.yaw;
-    const d = Math.atan2(Math.sin(rel), Math.cos(rel));
+    const screen = this.camera.position.clone().addScaledVector(this.aimDir(), 10).project(this.camera);
     this.reticle.update(
       true,
       this.player.attackPhase === 'charge' ? this.player.chargeT : -1,
       this.player.weaponClass.charge!.levels.map((l) => l.time),
       this.aimPoint().onEnemy,
-      Math.abs(d) > 0.45 ? (d > 0 ? -1 : 1) : 0,
+      ((screen.x + 1) / 2) * this.mount.clientWidth,
+      ((1 - screen.y) / 2) * this.mount.clientHeight,
     );
   }
 
@@ -913,7 +921,7 @@ export class Game {
     this.timeScale = 1;
     this.player.reset(0, -5.6);
     this.enemy.reset(0, 5.6);
-    this.aim.recenter(this.player.pos, this.enemy.pos);
+    this.aim.recenter();
     this.fx.clear();
     this.clearArrows();
     this.telegraphs.clear();

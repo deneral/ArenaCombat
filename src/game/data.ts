@@ -539,7 +539,7 @@ export const WEAPON_CLASSES: Record<WeaponType, WeaponClass> = {
     },
     mechanic: {
       kind: 'deadeye', name: 'Deadeye', minDist: 7, bonus: 0.2, closeDist: 2.2, closePenalty: 0.3,
-      desc: 'Tilt your phone to aim; arrows fly to the centre pointer — lead a moving target. Drawn shots that strike from 7m or more are LONGSHOTS: +20% damage and buildup. Arrows that must be shoved home (under 2.2m) lose 30%. No ammo; a draw dissolves if you dodge.',
+      desc: 'The aim locks on the monster; tilt your phone to adjust it — lead a moving target. Drawn shots that strike from 7m or more are LONGSHOTS: +20% damage and buildup. Arrows that must be shoved home (under 2.2m) lose 30%. No ammo; a draw dissolves if you dodge.',
     },
     dodgeCancel: { windup: false, recovery: 0 },
   },
