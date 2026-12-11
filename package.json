@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "npx serve out",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "vitest run tests/game.e2e.test.ts"
   },
   "dependencies": {
     "@fontsource/cinzel": "^5.3.1",

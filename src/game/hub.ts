@@ -10,6 +10,7 @@
  * Phones: tabs live in an iron bar at the bottom (thumb reach) and sheets slide up from the bottom.
  * Desktop: tabs sit under the header and sheets are centered. Tokens come from theme.ts.
  */
+import { MAX_RANK, RANK_DROPS, RANK_HP, isUnlocked, objective, topRank } from './story';
 import {
   ELEMENTS, ELEMENT_ORDER, ENEMIES, FAMILIES, FAMILY_ORDER, GEAR, PARTS, PART_ORDER, RARITIES, SKILLS, SKILL_ORDER, SLOTS, WEAPON_CLASSES,
   dropPool, gearById, gearForSlot,
@@ -65,7 +66,7 @@ export class Hub {
   private visible = false;
   private onClick: (e: MouseEvent) => void;
 
-  constructor(mount: HTMLElement, private profile: Profile, private onFight: (enemyId: string) => void) {
+  constructor(mount: HTMLElement, private profile: Profile, private onFight: (enemyId: string, rank: number) => void) {
     installTheme();
     this.style = document.createElement('style');
     this.style.textContent = CSS;
@@ -100,7 +101,8 @@ export class Hub {
       // the sheet backdrop closes only when the backdrop itself is tapped, not its card
       if (t.dataset.act === 'closesheet' && e.target !== t && !(e.target as HTMLElement).closest('[data-close]')) return;
       switch (t.dataset.act) {
-        case 'fight': this.onFight(t.dataset.id!); break;
+        case 'fight': this.onFight(t.dataset.id!, this.rankFor(t.dataset.id!)); break;
+        case 'rank': this.picked[t.dataset.id!] = Number(t.dataset.rank); this.render(); break;
         case 'slot': this.forgeSlot = t.dataset.id as SlotId; this.render(); break;
         case 'forge': this.profile.forge(t.dataset.id!); this.render(); break;
         case 'upgrade': this.profile.upgrade(t.dataset.id!); this.render(); break;
@@ -322,11 +324,21 @@ export class Hub {
       .join('');
   }
 
+  private picked: Record<string, number> = {};
+
+  /** Chosen rank, defaulting to the highest open one. */
+  private rankFor(id: string): number {
+    const top = topRank(this.profile.progress, id);
+    return Math.min(this.picked[id] ?? top, top);
+  }
+
   private dropTableHtml(enemyId: string): string {
-    return RARITIES.map((r) => {
+    const w = RANK_DROPS[Math.max(1, this.rankFor(enemyId)) - 1];
+    return RARITIES.map((r, i) => {
+      if (!w[i]) return '';
       const pool = dropPool(enemyId, r.id);
       const names = pool.map((p) => `<span >${PARTS[p.part].name}${PARTS[p.part].source === 'shared' ? '*' : ''}</span>`).join(', ');
-      return `<div class="hub-drop"><b>${r.name} ${r.weight}%</b><span>${names}</span></div>`;
+      return `<div class="hub-drop"><b>${r.name} ${w[i]}%</b><span>${names}</span></div>`;
     }).join('');
   }
 
@@ -350,6 +362,9 @@ export class Hub {
       const resist = ELEMENT_ORDER.filter((t) => e.elemMult[t] < 1).map((t) => ELEMENTS[t].name).join(', ');
       const wins = this.profile.wins[e.id] ?? 0;
       const F = FAMILIES[e.family];
+      const rank = this.rankFor(e.id);
+      if (!rank) return `<article class="hub-card hub-enemy locked"><div class="hub-enemy-top"><div class="hub-portrait" style="--g:#888">?</div><div class="hub-name">Locked</div></div></article>`;
+      const ranks = Array.from({ length: MAX_RANK }, (_, i) => `<button class="ac-chip${i + 1 === rank ? ' on' : ''}" data-act="rank" data-id="${e.id}" data-rank="${i + 1}"${isUnlocked(this.profile.progress, e.id, i + 1) ? '' : ' disabled'}>R${i + 1}</button>`).join('');
       return `
       <article class="hub-card hub-enemy">
         <div class="hub-enemy-top">
@@ -357,9 +372,10 @@ export class Hub {
           <div class="hub-enemy-head">
             <div class="hub-name">${e.name}</div>
             <div class="hub-sub">${e.title}</div>
-            <div class="hub-tags"><span class="ac-chip" title="${F.name} family: ${F.desc}">${ico(F.icon)}${F.name}</span><span class="ac-chip">${ico('stat-hp')}HP <b>${e.maxHp}</b></span>${wins ? `<span class="ac-chip">Wins <b>${wins}</b></span>` : ''}</div>
+            <div class="hub-tags"><span class="ac-chip" title="${F.name} family: ${F.desc}">${ico(F.icon)}${F.name}</span><span class="ac-chip">${ico('stat-hp')}HP <b>${Math.round(e.maxHp * RANK_HP[rank - 1])}</b></span>${wins ? `<span class="ac-chip">Wins <b>${wins}</b></span>` : ''}</div>
           </div>
         </div>
+        <div class="hub-ranks">${ranks}</div>
         <p class="hub-note">${e.desc}</p>
         ${weak ? `<div class="hub-tags">${weak}</div>` : ''}
         <details class="hub-details">
@@ -383,7 +399,10 @@ export class Hub {
         <div class="hub-grid">${cards}</div>
       </section>`;
     }).join('');
-    return `${this.loadoutLine()}${groups}`;
+    const o = objective(this.profile.progress);
+    const goal = o.target ? `<b>Next: ${ENEMIES.find((e) => e.id === o.target!.id)!.name}, rank ${o.target.rank}</b>` : '';
+    const story = `<div class="hub-card hub-story"><div class="hub-name">${o.chapter}</div><p class="hub-note">${o.text}</p>${goal}</div>`;
+    return `${story}${this.loadoutLine()}${groups}`;
   }
 
   private forgeHtml(): string {
@@ -430,7 +449,7 @@ export class Hub {
       return `<button class="ac-chip hub-skillchip" data-act="skill" data-id="${id}">${SKILLS[id].name} <b>Lv ${total.skillLevels[id]}</b>${pts > SKILLS[id].max ? '<span class="hub-dim"> max</span>' : ''}</button>`;
     }).join('');
     const summary = `
-      <section class="hub-card hub-summary">
+      <section class="hub-card hub-summary"><div class="hub-name">Defense ${total.mods.defense} · HP ${1000 + total.mods.hp}</div>
         <div class="hub-enemy-top">
           ${w ? this.gearFrame(w, 'lg') : frame('slot-weapon', 'var(--ac-tx2)', 'lg')}
           <div class="hub-enemy-head">
@@ -560,6 +579,12 @@ const CSS = `
 .hub-kv b{text-align:right;color:var(--ac-tx0)}
 .hub-drop{display:flex;flex-direction:column;margin:6px 0}
 .hub-fight{width:100%;margin-top:auto}
+.hub-story{margin-bottom:12px}
+.hub-story b{display:block;margin-top:8px;color:var(--go)}
+.hub-ranks{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.hub .hub-ranks .ac-chip{justify-content:center;min-height:40px}
+.hub .hub-ranks .ac-chip:disabled{opacity:.35}
+.hub-enemy.locked{opacity:.55}
 
 .hub-chips{display:flex;gap:8px;margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
 .hub .hub-chips .ac-chip{flex:none;min-height:40px;padding:0 14px;font-size:13px;background:var(--card)}

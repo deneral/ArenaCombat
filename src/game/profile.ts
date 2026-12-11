@@ -2,7 +2,8 @@
  * Player profile: monster parts, owned gear, equipped gear, victories.
  * Persisted to localStorage (guarded — private mode / SSR safe).
  */
-import { MAX_LEVEL, skillsAt, upgradeCost, weaponStatsAt } from './upgrades';
+import { MAX_LEVEL, armorDefenseAt, skillsAt, upgradeCost, weaponStatsAt } from './upgrades';
+import { RANK_DROPS, STORY_END, stepOf } from './story';
 import { GEAR, NEUTRAL_MODS, PARTS, PART_ORDER, RARITIES, SKILLS, SKILL_ORDER, SLOTS, dropPool, enemyById, gearById, type AilmentType, type ElementType, type GearDef, type PartId, type Rarity, type SkillId, type SkillMods, type SlotId, type WeaponType } from './data';
 
 const KEY = 'arena-combat-profile-v2';
@@ -14,6 +15,7 @@ interface SaveData {
   equipped: Partial<Record<SlotId, string>>;
   wins: Record<string, number>;
   levels?: Record<string, number>;
+  progress?: number;
 }
 
 export interface Drop { part: PartId; amount: number; rarity: Rarity }
@@ -48,6 +50,9 @@ export class Profile {
   }
 
   // ---------- persistence
+  /** Story hunts cleared. */
+  progress = 0;
+
   private load(): void {
     try {
       const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null;
@@ -62,6 +67,7 @@ export class Profile {
         else if (!id) delete this.equipped[s.id];
       }
       this.wins = d.wins ?? {};
+      this.progress = Math.max(0, Math.min(STORY_END, Math.floor(d.progress ?? 0)));
       for (const [id, lv] of Object.entries(d.levels ?? {})) {
         if (gearById(id) && this.owned.has(id)) this.levels[id] = Math.max(0, Math.min(MAX_LEVEL, Math.floor(Number(lv) || 0)));
       }
@@ -72,7 +78,7 @@ export class Profile {
 
   private save(): void {
     try {
-      const d: SaveData = { parts: this.parts, owned: [...this.owned], equipped: this.equipped, wins: this.wins, levels: this.levels };
+      const d: SaveData = { parts: this.parts, owned: [...this.owned], equipped: this.equipped, wins: this.wins, levels: this.levels, progress: this.progress };
       localStorage.setItem(KEY, JSON.stringify(d));
     } catch {
       /* ignore */
@@ -82,6 +88,7 @@ export class Profile {
   // ---------- dev cheats
   unlockAll(): void {
     for (const g of GEAR) this.owned.add(g.id);
+    this.progress = STORY_END;
     this.save();
   }
 
@@ -96,7 +103,16 @@ export class Profile {
     this.equipped = { weapon: STARTER_WEAPON };
     this.wins = {};
     this.levels = {};
+    this.progress = 0;
     this.save();
+  }
+
+  /** A story win opens the next hunt. Returns true if it did. */
+  advance(id: string, rank: number): boolean {
+    if (stepOf(id, rank) !== this.progress) return false;
+    this.progress++;
+    this.save();
+    return true;
   }
 
   /** Dev: every owned piece to the maximum level. */
@@ -119,17 +135,18 @@ export class Profile {
    * Kill reward: for each roll -> roll a RARITY (weighted) -> roll an ITEM from that rarity's pool
    * (monster-specific materials weigh 3, shared materials weigh 1). Duplicate results are merged.
    */
-  rollDrops(defId: string, rnd: () => number = Math.random): Drop[] {
+  rollDrops(defId: string, rnd: () => number = Math.random, rank?: number): Drop[] {
     const merged = new Map<PartId, Drop>();
     const def = enemyById(defId);
     for (let i = 0; i < def.rolls; i++) {
       // 1) rarity roll
-      const total = RARITIES.reduce((t, r) => t + r.weight, 0);
+      const weights = rank ? RANK_DROPS[rank - 1] : RARITIES.map((x) => x.weight);
+      const total = weights.reduce((t, w) => t + w, 0);
       let r = rnd() * total;
       let rarity = RARITIES[0];
-      for (const x of RARITIES) {
-        r -= x.weight;
-        if (r <= 0) { rarity = x; break; }
+      for (const [k, x] of RARITIES.entries()) {
+        r -= weights[k];
+        if (weights[k] > 0 && r <= 0) { rarity = x; break; }
       }
       // 2) item roll inside that rarity
       const pool = dropPool(def.id, rarity.id);
@@ -223,6 +240,7 @@ export class Profile {
     const skillLevels = {} as Record<SkillId, number>;
     for (const id of SKILL_ORDER) skillPoints[id] = 0;
 
+    let armorDef = 0;
     for (const s of SLOTS) {
       const g = this.equipped[s.id] ? gearById(this.equipped[s.id]!) : undefined;
       if (!g) continue;
@@ -233,6 +251,7 @@ export class Profile {
         element = w.element ? { ...w.element } : null;
         status = w.status ? { ...w.status } : null;
       } else {
+        if (s.id !== 'trinket') armorDef += armorDefenseAt(this.gearLevel(g.id));
         const sk = skillsAt(g, this.gearLevel(g.id));
         for (const id of SKILL_ORDER) skillPoints[id] += sk[id] ?? 0;
       }
@@ -246,7 +265,7 @@ export class Profile {
       const m = SKILLS[id].mods(lvl);
       for (const k of Object.keys(m) as (keyof SkillMods)[]) mods[k] += m[k] ?? 0;
     }
-    mods.defense = Math.min(0.6, mods.defense);
+    mods.defense += armorDef;
     return { wtype, damage, element, status, skillPoints, skillLevels, mods };
   }
 }

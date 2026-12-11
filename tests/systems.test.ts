@@ -478,7 +478,7 @@ describe('upgrade flow + persistence', () => {
     expect(pr.upgrade(g.id)).toBe(true);
     expect(pr.gearLevel(g.id)).toBe(2);
     for (const [p, n] of Object.entries(cost)) expect(pr.partCount(p)).toBe(before[p] - n);
-    expect(pr.loadout().damage).toBeCloseTo(10.5, 5);
+    expect(pr.loadout().damage).toBeCloseTo(105, 5);
   });
 
   test('can reach level 20 and then stops; level 20 is x1.95', () => {
@@ -488,7 +488,7 @@ describe('upgrade flow + persistence', () => {
     for (let i = 0; i < 25; i++) pr.upgrade(g.id);
     expect(pr.gearLevel(g.id)).toBe(MAX_LEVEL);
     expect(pr.nextUpgradeCost(g)).toBeNull();
-    expect(pr.loadout().damage).toBeCloseTo(19.5, 5);
+    expect(pr.loadout().damage).toBeCloseTo(195, 5);
   });
 
   test('armor upgrades raise skill levels and unlock new skills', () => {

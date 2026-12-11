@@ -31,6 +31,8 @@ import { installTheme } from './theme';
 import { pointInArc, pointInLunge, pointInCircle } from './combat-math';
 import { buildArrow } from './weapons';
 import { Aim } from './aim';
+import { RANK_DMG, RANK_HP, objective } from './story';
+import { damageTaken, hitBonus } from './skillfx';
 import { Reticle } from './reticle';
 
 export class Game {
@@ -66,6 +68,29 @@ export class Game {
 
   // --- combat flow ---
   private counterT = 0; // counterattack window remaining (sim time)
+  private adrenalineT = 0;
+  private rank = 1;
+  private combo = 0;
+  private lastHitAt = -9;
+  private stoodOnce = false;
+
+  private get skills() {
+    return this.profile.loadout().skillLevels;
+  }
+
+  private get counterWindow() {
+    return CONFIG.perfectDodge.counterWindow * (this.skills.patient_counter ? 1.6 : 1);
+  }
+
+  private hurtFor(raw: number): void {
+    let dmg = damageTaken(raw, this.profile.loadout().mods.defense);
+    if (dmg >= this.player.hp && this.skills.last_stand && !this.stoodOnce) {
+      this.stoodOnce = true;
+      dmg = this.player.hp - 1;
+      this.hud.showHitLabel('LAST STAND');
+    }
+    this.player.takeDamage(dmg);
+  }
   round = 1;
   perfectCount = 0;
   lastPerfectAt: number | null = null;
@@ -138,7 +163,7 @@ export class Game {
 
     installTheme();
     this.hud = new Hud(mount, { onMenu: () => this.openHub(null) });
-    this.hub = new Hub(mount, this.profile, (id) => { this.startFight(id); this.onGesture(); });
+    this.hub = new Hub(mount, this.profile, (id, rank) => { this.startFight(id, rank); this.onGesture(); });
     this.reticle = new Reticle(mount, () => { this.aim.enable(); this.aim.recenter(); });
     window.addEventListener('mousemove', this.onAimMouse);
     window.addEventListener('click', this.onGesture);
@@ -320,6 +345,7 @@ export class Game {
     this.player.aimYaw = ranged
       ? Math.atan2(this.enemy.pos.x - this.player.pos.x, this.enemy.pos.z - this.player.pos.z) + this.aim.yaw
       : null;
+    this.adrenalineT = Math.max(0, this.adrenalineT - rdt);
     const pa = this.player.attackPhase;
     this.player.update(dt, this.enemy.pos, this.enemy.radius, (x, z) => this.enemy.bodyGap(x, z));
     const idleEnemy = this.enemy.state === 'idle' || this.enemy.state === 'position';
@@ -330,7 +356,7 @@ export class Game {
       });
     }
     if (this.devFlags.counter && this.roundState === 'fighting' && !this.player.dead) {
-      this.counterT = CONFIG.perfectDodge.counterWindow;
+      this.counterT = this.counterWindow;
       this.player.setCounterGlow(true);
     }
     this.separateBodies();
@@ -420,6 +446,22 @@ export class Game {
       this.audio.counter();
     }
     if (staggered) dmg *= CONFIG.ailments.stagger.damageTakenMultiplier;
+    const now = performance.now() / 1000;
+    this.combo = now - this.lastHitAt < 2 ? this.combo + 1 : 0;
+    this.lastHitAt = now;
+    const bonus = hitBonus(L.skillLevels, {
+      hpFrac: this.player.hp / this.player.maxHp,
+      enemyHpFrac: this.enemy.hp / this.enemy.maxHp,
+      helpless: staggered || this.enemy.state === 'paralyzed',
+      adrenaline: this.adrenalineT > 0,
+      combo: this.combo,
+      charged: this.player.releaseMode === 'charged',
+      roll: Math.random(),
+    });
+    dmg *= bonus.mult;
+    if (bonus.crit) label = label ? `CRIT ${label}` : 'CRIT';
+    const heal = Math.min(dmg, this.enemy.hp) * 0.02 * L.skillLevels.life_steal;
+    if (!this.player.dead) this.player.hp = Math.min(this.player.maxHp, this.player.hp + heal);
     if (this.devFlags.onehit) dmg = 99999;
 
     this.enemy.takeDamage(dmg);
@@ -433,7 +475,7 @@ export class Game {
     // Chain whip Snaring Lash: extra stagger buildup + tangled legs
     if (m.kind === 'snare' && this.player.swingSnare && !this.enemy.dead) {
       if (this.enemy.applyAilments({ stagger: m.buildup * ailMult }, L.mods.poisonDmg).includes('stagger')) fired.push('stagger');
-      this.enemy.tangle(m.root);
+      this.enemy.tangle(m.root * (L.skillLevels.snare_master ? 1.6 : 1));
       this.fx.ring(this.enemy.pos.clone(), 2.0, 0.45, 0xffa44a, 0.35);
       this.fx.sparks(new THREE.Vector3(contact.x, 0.4, contact.z), 12, 'white');
     }
@@ -501,7 +543,7 @@ export class Game {
     const m = this.player.weaponClass.mechanic;
     for (let i = this.arrows.length - 1; i >= 0; i--) {
       const a = this.arrows[i];
-      const step = B.arrowSpeed * dt;
+      const step = B.arrowSpeed * (this.skills.ballistics ? 1.4 : 1) * dt;
       // sub-steps so a fast arrow cannot skip through a thin body part
       const n = Math.max(1, Math.ceil(step / 0.2));
       let hit = false;
@@ -522,8 +564,9 @@ export class Game {
         let label = a.label;
         if (a.drawn && m.kind === 'deadeye') {
           if (dist >= m.minDist) {
-            mult *= 1 + m.bonus;
-            statusMult *= 1 + m.bonus;
+            const far = m.bonus + 0.1 * this.skills.deadeye_up;
+            mult *= 1 + far;
+            statusMult *= 1 + far;
             label = 'LONGSHOT';
           } else if (dist < m.closeDist) {
             mult *= 1 - m.closePenalty;
@@ -613,7 +656,7 @@ export class Game {
         1.0,
         (this.player.pos.z + this.enemy.pos.z) / 2,
       );
-      if (m.kind === 'riposte' && this.player.guardT <= m.perfect) {
+      if (m.kind === 'riposte' && this.player.guardT <= m.perfect + 0.12 * this.skills.perfect_guard) {
         // PERFECT BLOCK: no damage, the monster stumbles, Riposte window opens
         this.player.perfectBlocked();
         this.enemy.addStagger(m.staggerGain);
@@ -628,8 +671,8 @@ export class Game {
       } else {
         // regular block: chip damage through the shield
         const chip = def.damage * CONFIG.tuning.enemyDamageMult * this.enemy.def.damageMult
-          * (m.kind === 'riposte' ? m.chip : 0.25) * (1 - this.profile.loadout().mods.defense);
-        this.player.takeDamage(Math.max(0, chip));
+          * (m.kind === 'riposte' ? m.chip : 0.25) * (1 - 0.25 * this.skills.guard_up);
+        this.hurtFor(chip);
         this.audio.hitEnemy();
         this.camCtl.addTrauma(0.2);
         this.hitstop({ duration: 0.06, scale: 0.2 });
@@ -640,8 +683,8 @@ export class Game {
       // ---- PLAYER HIT ----
       this.enemy.attackResolved = true;
       const def = this.enemy.attackDef!;
-      const dmg = def.damage * CONFIG.tuning.enemyDamageMult * this.enemy.def.damageMult * (1 - this.profile.loadout().mods.defense);
-      this.player.takeDamage(dmg);
+      const dmg = def.damage * CONFIG.tuning.enemyDamageMult * this.enemy.def.damageMult;
+      this.hurtFor(dmg);
       this.player.hurt(this.enemy.pos.x, this.enemy.pos.z);
       this.player.interrupt();
       this.audio.hurt();
@@ -673,7 +716,8 @@ export class Game {
     this.lastPerfectAt = this.simTime;
     this.player.perfectDodged();
     this.enemy.addStagger(PD.staggerGain); // small stagger from a perfect dodge
-    this.counterT = PD.counterWindow;
+    this.counterT = this.counterWindow;
+    this.adrenalineT = 6;
     this.player.setCounterGlow(true);
     void hb;
   }
@@ -822,7 +866,7 @@ export class Game {
     const e = this.enemy;
     this.hud.setWarning(e.state === 'windup' && e.attackDef ? e.attackDef.name : null, e.windupProgress);
     this.hud.setWeaponHud(this.player.weaponHud);
-    this.hud.setCounter(this.counterT > 0 ? this.counterT / CONFIG.perfectDodge.counterWindow : -1);
+    this.hud.setCounter(this.counterT > 0 ? Math.min(1, this.counterT / this.counterWindow) : -1);
   }
 
   private debugTick(rdt: number): void {
@@ -857,12 +901,13 @@ export class Game {
     this.restartT = 2.8;
     this.audio.victory();
     const def = this.enemy.def;
-    const drops = this.profile.rollDrops(def.id);
+    const drops = this.profile.rollDrops(def.id, Math.random, this.rank);
     this.profile.addParts(drops);
     this.profile.registerWin(def.id);
     this.pendingResult = { victory: true, enemyName: def.name, drops };
     const list = drops.length ? drops.map((d) => `${PARTS[d.part].name} ×${d.amount} (${d.rarity})`).join('  ·  ') : 'no parts dropped';
-    this.hud.showOverlay('VICTORY', `Spoils: ${list}`);
+    const next = this.profile.advance(def.id, this.rank) ? objective(this.profile.progress) : null;
+    this.hud.showOverlay('VICTORY', `Spoils: ${list}${next ? ` — New: ${next.target ? `${enemyById(next.target.id).name} rank ${next.target.rank}` : next.chapter}` : ''}`);
   }
 
   private enterDefeat(): void {
@@ -895,11 +940,13 @@ export class Game {
   }
 
   /** Hub -> arena with the chosen opponent and the equipped gear. */
-  startFight(enemyId: string): void {
+  startFight(enemyId: string, rank = 1): void {
+    this.rank = rank;
     this.currentEnemyId = enemyId;
-    this.enemy.configure(enemyById(enemyId));
+    const base = enemyById(enemyId);
+    this.enemy.configure({ ...base, maxHp: Math.round(base.maxHp * RANK_HP[rank - 1]), damageMult: base.damageMult * RANK_DMG[rank - 1] });
     this.camCtl.enemySize = this.enemy.radius;
-    this.hud.setEnemy(this.enemy.def.name);
+    this.hud.setEnemy(`${this.enemy.def.name} · Rank ${rank}`);
     this.hub.hide();
     this.hud.setVisible(true);
     this.hud.showHints();
@@ -910,6 +957,9 @@ export class Game {
     if (next) this.round++;
     const L = this.profile.loadout();
     this.player.applyGear(L.mods.hp, L.mods.iframes);
+    this.player.skills = L.skillLevels;
+    this.adrenalineT = this.combo = 0;
+    this.stoodOnce = false;
     this.player.setWeapon(this.devWeapon ?? L.wtype, weaponTint(L));
     this.roundState = 'fighting';
     this.restartT = 0;
@@ -971,7 +1021,7 @@ export class Game {
     const e = this.enemy;
     switch (a) {
       case 'healPlayer': if (p.dead) this.resetRound(false); else p.hp = p.maxHp; break;
-      case 'hurtPlayer': p.takeDamage(20); p.hurt(e.pos.x, e.pos.z); this.hud.damageVignette(); break;
+      case 'hurtPlayer': p.takeDamage(200); p.hurt(e.pos.x, e.pos.z); this.hud.damageVignette(); break;
       case 'killPlayer': p.takeDamage(99999); break;
       case 'killEnemy': e.takeDamage(99999); break;
       case 'healEnemy': if (e.dead) this.resetRound(false); else e.hp = e.maxHp; break;

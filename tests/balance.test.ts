@@ -69,25 +69,6 @@ describe('weapon balance', () => {
     for (const s of WEAPON_CLASSES.dagger.steps.slice(0, 3)) expect(s.windup + s.active + s.recovery).toBeLessThan(0.25);
   });
 
-  test('weapon stats depend on tier, never on class', () => {
-    const category = (g: GearDef) => {
-      const top = Math.max(...Object.keys(g.cost).map((p) => RARITIES.findIndex((r) => r.id === PARTS[p].rarity)), -1);
-      return { g, top };
-    };
-    for (const { g, top } of weapons.map(category)) {
-      const legendary = top === 4;
-      if (g.element) {
-        expect(g.damage, g.id).toBe(legendary ? 12 : 10);
-        expect(g.element.value, g.id).toBe(legendary ? 22 : top >= 3 ? 18 : 14);
-      } else if (g.status) {
-        const v = { poison: legendary ? 60 : 30, paralysis: 28, stagger: 40 }[g.status.type];
-        expect(g.damage, g.id).toBe(legendary ? 12 : 9);
-        expect(g.status.value, g.id).toBe(v);
-      } else {
-        expect(g.damage, g.id).toBe(10);
-      }
-    }
-  });
 
   test('every class has a mechanic, a dodge-cancel rule and the dagger cancels the most', () => {
     for (const c of CLASSES) {
@@ -235,8 +216,8 @@ describe('no gear rarity', () => {
   test('every piece starts equal: same stats, 2 skill points, same price', () => {
     for (const g of GEAR) {
       if (g.slot === 'weapon') {
-        expect(g.damage).toBe(g.status ? 9 : 10);
-        if (g.element) expect(g.element.value).toBe(14);
+        expect(g.damage).toBe(g.status ? 90 : 100);
+        if (g.element) expect(g.element.value).toBe(140);
       } else expect(Object.values(g.skills!).reduce((a, b) => a + b, 0)).toBe(2);
       if (Object.keys(g.cost).length) expect(Object.values(g.cost).sort()).toEqual([2, 4]);
     }

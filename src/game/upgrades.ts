@@ -12,7 +12,7 @@
  *            skill), Lv 20 (another NEW skill and +1 main skill). Skills cap at level 5 across all gear as usual.
  */
 import {
-  PARTS, PART_ORDER, RARITIES, SKILLS, SLOTS,
+  PARTS, PART_ORDER, RARITIES, SKILLS, SKILL_POOLS, SLOTS,
   type GearDef, type MaterialSource, type PartId, type SkillId, type SkillPoints,
 } from './data';
 
@@ -88,16 +88,6 @@ export function weaponStatsAt(g: GearDef, level: number): WeaponStats {
 
 // ------------------------------------------------------------------ armor / trinket skills
 
-const THEME: Record<MaterialSource, SkillId[]> = {
-  fangmaw: ['counter_boost', 'evade_extender', 'element_up', 'attack_up', 'defense_up'],
-  stonehide: ['defense_up', 'health_boost', 'stagger_up', 'counter_boost', 'attack_up'],
-  venomtail: ['toxin_dmg', 'poison_up', 'paralysis_up', 'evade_extender', 'attack_up'],
-  sawclaw: ['counter_boost', 'paralysis_up', 'evade_extender', 'attack_up', 'poison_up'],
-  cinderdrake: ['element_up', 'attack_up', 'health_boost', 'defense_up', 'evade_extender'],
-  stormdrake: ['evade_extender', 'element_up', 'paralysis_up', 'attack_up', 'counter_boost'],
-  shared: ['attack_up', 'health_boost', 'defense_up', 'evade_extender', 'counter_boost'],
-};
-
 export interface ArmorMilestone {
   level: number;
   skill: SkillId;
@@ -109,13 +99,14 @@ export interface ArmorMilestone {
 export function armorMilestones(g: GearDef): ArmorMilestone[] {
   const base = g.skills ?? {};
   const keys = Object.keys(base) as SkillId[];
-  const main = keys[0];
-  const second = keys[1] ?? keys[0];
-  if (!main) return [];
-  const pool = THEME[gearSource(g)];
+  const growable = keys.filter((k) => SKILLS[k].max > 1);
+  const main = growable[0] ?? SKILL_POOLS[gearSource(g)].find((k) => SKILLS[k].max > 1)!;
+  const second = growable[1] ?? main;
+  if (!keys.length) return [];
+  const pool = SKILL_POOLS[gearSource(g)];
   const shift = Math.max(0, SLOTS.findIndex((s) => s.id === g.slot)) + g.id.length;
   const rotated = pool.map((_, i) => pool[(i + shift) % pool.length]);
-  const fresh = rotated.filter((id) => !(id in base));
+  const fresh = rotated.filter((id) => !(id in base) && SKILLS[id].max > 1);
   const newA = fresh[0] ?? main;
   const newB = fresh[1] ?? second;
   return [
@@ -126,6 +117,8 @@ export function armorMilestones(g: GearDef): ArmorMilestone[] {
     { level: 20, skill: main, points: 1, isNew: false },
   ];
 }
+
+export const armorDefenseAt = (level: number) => 40 + 4 * (Math.max(1, Math.min(MAX_LEVEL, level)) - 1);
 
 /** Skill points gained from upgrades alone. */
 export function armorBonusAt(g: GearDef, level: number): SkillPoints {
@@ -153,8 +146,9 @@ export function nextRewardText(g: GearDef, level: number): string {
     if (a.status && b.status) parts.push(`buildup ${a.status.value} → ${b.status.value}`);
     return parts.join(' · ');
   }
+  const def = g.slot === 'trinket' ? '' : `Defense ${armorDefenseAt(level)} → ${armorDefenseAt(to)} · `;
   const here = armorMilestones(g).filter((m) => m.level === to);
-  if (here.length) return here.map((m) => `${SKILLS[m.skill].name} +${m.points}${m.isNew ? ' (new skill)' : ''}`).join(' · ');
+  if (here.length) return def + here.map((m) => `${SKILLS[m.skill].name} +${m.points}${m.isNew ? ' (new skill)' : ''}`).join(' · ');
   const nxt = ARMOR_MILESTONES.find((l) => l > to);
-  return nxt ? `Next skill reward at Lv ${nxt}` : '';
+  return def + (nxt ? `next skill at Lv ${nxt}` : '');
 }

@@ -50,7 +50,7 @@ describe('hub', () => {
     }
     click(mount.querySelector('[data-tab="fight"]'));
     click(mount.querySelector('[data-act="fight"]'));
-    expect(onFight).toHaveBeenCalledWith('fangmaw');
+    expect(onFight).toHaveBeenCalledWith('fangmaw', 1);
   });
 
   test('slot picker equips gear and skill sheet opens', () => {
@@ -104,7 +104,7 @@ describe('upgrade panel', () => {
     click(mount.querySelector('[data-act="pick"][data-id="weapon"]'));
     const sheet = () => mount.querySelector('[data-sheet]')!;
     expect(sheet().textContent).toContain('Level 1 / 20');
-    expect(sheet().textContent).toContain('Damage 10');
+    expect(sheet().textContent).toContain('Damage 100');
     expect(sheet().textContent).toContain('Need materials');
     expect(sheet().querySelector('[data-act="upgrade"]')).toBeNull();
     profile.giveAll(99);
@@ -114,7 +114,7 @@ describe('upgrade panel', () => {
     click(sheet().querySelector('[data-act="upgrade"]'));
     expect(profile.gearLevel('iron_blade')).toBe(2);
     expect(sheet().textContent).toContain('Level 2 / 20');
-    expect(sheet().textContent).toContain('10.5');
+    expect(sheet().textContent).toContain('105');
     profile.maxLevels();
     hub.refresh();
     click(mount.querySelector('[data-act="pick"][data-id="weapon"]'));

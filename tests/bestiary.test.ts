@@ -130,7 +130,7 @@ describe('weakness matrix', () => {
   });
 
   test('elements have a designed role: water breaks the heavyweights, thunder hunts chitin, fire is mixed', () => {
-    const isHeavy = (id: string) => (ENEMIES.find((e) => e.id === id)!.maxHp >= 170);
+    const isHeavy = (id: string) => (ENEMIES.find((e) => e.id === id)!.maxHp >= 1700);
     const weakIds = (el: ElementType) => ENEMIES.filter((e) => e.elemMult[el] > 1).map((e) => e.id);
     expect(weakIds('water').every(isHeavy)).toBe(true); // stonehide + cinderdrake
     expect(weakIds('thunder').every((id) => !isHeavy(id))).toBe(true); // venomtail + sawclaw
@@ -214,8 +214,8 @@ describe('attack kits and threat bands', () => {
 
   test('every species pressures a stationary player at a comparable rate (within 25%)', () => {
     const vals = ENEMIES.map((e) => pressure(e.id));
-    for (const v of vals) expect(v).toBeGreaterThan(3.0);
-    for (const v of vals) expect(v).toBeLessThan(4.5);
+    for (const v of vals) expect(v).toBeGreaterThan(30);
+    for (const v of vals) expect(v).toBeLessThan(45);
     expect(Math.max(...vals) / Math.min(...vals)).toBeLessThan(1.25);
   });
 
@@ -227,16 +227,16 @@ describe('attack kits and threat bands', () => {
       expect(fast / slow, f).toBeGreaterThan(1.2);
       expect(a.maxHp, f).not.toBe(b.maxHp);
     }
-    expect(ENEMIES.filter((e) => e.maxHp <= 150)).toHaveLength(3);
-    expect(ENEMIES.filter((e) => e.maxHp >= 170)).toHaveLength(3);
+    expect(ENEMIES.filter((e) => e.maxHp <= 1500)).toHaveLength(3);
+    expect(ENEMIES.filter((e) => e.maxHp >= 1700)).toHaveLength(3);
   });
 
-  test('burst scales with readability: no species hits harder than 27, and the heaviest hits belong to the slowest windups', () => {
+  test('burst scales with readability: no species hits harder than 270, and the heaviest hits belong to the slowest windups', () => {
     const byBurst: { id: string; burst: number; windup: number }[] = [];
     for (const e of ENEMIES) {
       for (const a of e.attacks) {
         const d = attack(a.id);
-        expect(d.damage * e.damageMult, `${e.id} ${a.id}`).toBeLessThanOrEqual(27);
+        expect(d.damage * e.damageMult, `${e.id} ${a.id}`).toBeLessThanOrEqual(270);
         byBurst.push({ id: a.id, burst: d.damage * e.damageMult, windup: d.windup });
       }
     }

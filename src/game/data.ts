@@ -22,7 +22,8 @@ export const ELEMENT_ORDER: ElementType[] = ['fire', 'water', 'thunder'];
 export type SkillId =
   | 'attack_up' | 'element_up'
   | 'poison_up' | 'paralysis_up' | 'stagger_up' | 'toxin_dmg'
-  | 'evade_extender' | 'health_boost' | 'defense_up' | 'counter_boost';
+  | 'evade_extender' | 'health_boost' | 'defense_up' | 'counter_boost'
+  | 'critical_eye' | 'critical_boost' | 'opportunist' | 'peak_performance' | 'resentment' | 'executioner' | 'adrenaline' | 'combo_rush' | 'life_steal' | 'quick_charge' | 'charge_master' | 'deadeye_up' | 'ballistics' | 'reach' | 'guard_up' | 'perfect_guard' | 'chain_master' | 'snare_master' | 'patient_counter' | 'evade_distance' | 'last_stand';
 
 /** Aggregated numeric effects of all active skills. */
 export interface SkillMods {
@@ -34,7 +35,7 @@ export interface SkillMods {
   poisonDmg: number; // poison tick damage multiplier
   iframes: number; // extra dodge i-frame seconds
   hp: number; // extra max HP
-  defense: number; // fraction of damage ignored
+  defense: number; // flat defense: damage taken = raw * 1000 / (1000 + defense)
   counterDmg: number; // extra counterattack damage multiplier
 }
 
@@ -94,23 +95,129 @@ export const SKILLS: Record<SkillId, SkillDef> = {
   },
   health_boost: {
     id: 'health_boost', name: 'Health Boost', max: 5, desc: 'Raises your maximum HP.',
-    effect: (l) => `+${l * 8} max HP`,
-    mods: (l) => ({ hp: l * 8 }),
+    effect: (l) => `+${l * 80} max HP`,
+    mods: (l) => ({ hp: l * 80 }),
   },
   defense_up: {
-    id: 'defense_up', name: 'Defense Up', max: 5, desc: 'Reduces all damage you take from monsters.',
-    effect: (l) => `-${pct(l * 0.02)} damage taken`,
-    mods: (l) => ({ defense: l * 0.02 }),
+    id: 'defense_up', name: 'Defense Up', max: 5, desc: 'Adds defense, which reduces all damage taken.',
+    effect: (l) => `+${l * 60} defense`,
+    mods: (l) => ({ defense: l * 60 }),
   },
   counter_boost: {
     id: 'counter_boost', name: 'Counter Boost', max: 5, desc: 'The counterattack after a perfect dodge hits harder.',
     effect: (l) => `+${pct(l * 0.1)} counter damage`,
     mods: (l) => ({ counterDmg: l * 0.1 }),
   },
+  critical_eye: {
+    id: 'critical_eye', name: 'Critical Eye', max: 5, desc: 'Chance to land a critical hit (150% damage).',
+    effect: (l) => `+${l*8}% crit chance`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  critical_boost: {
+    id: 'critical_boost', name: 'Critical Boost', max: 3, desc: 'Critical hits hit harder. Needs a crit chance.',
+    effect: (l) => `+${l*15}% crit damage`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  opportunist: {
+    id: 'opportunist', name: 'Opportunist', max: 3, desc: 'More damage to a staggered or paralyzed monster.',
+    effect: (l) => `+${l*12}% damage`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  peak_performance: {
+    id: 'peak_performance', name: 'Peak Performance', max: 3, desc: 'More damage while at full HP.',
+    effect: (l) => `+${l*8}% damage`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  resentment: {
+    id: 'resentment', name: 'Resentment', max: 5, desc: 'More damage below 40% HP.',
+    effect: (l) => `+${l*6}% damage`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  executioner: {
+    id: 'executioner', name: 'Executioner', max: 3, desc: 'More damage to a monster below 30% HP.',
+    effect: (l) => `+${l*8}% damage`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  adrenaline: {
+    id: 'adrenaline', name: 'Adrenaline', max: 3, desc: 'More damage for 6s after a perfect dodge or block.',
+    effect: (l) => `+${l*10}% damage`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  combo_rush: {
+    id: 'combo_rush', name: 'Combo Rush', max: 3, desc: 'Each quick successive hit adds damage (max 5).',
+    effect: (l) => `+${l*2}% per stack`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  life_steal: {
+    id: 'life_steal', name: 'Life Steal', max: 3, desc: 'Heal a share of the damage you deal.',
+    effect: (l) => `${l*2}% healed`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  quick_charge: {
+    id: 'quick_charge', name: 'Quick Charge', max: 3, desc: 'Charge faster.',
+    effect: (l) => `+${l*12}% charge speed`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  charge_master: {
+    id: 'charge_master', name: 'Charge Master', max: 3, desc: 'Charged attacks hit harder.',
+    effect: (l) => `+${l*10}% damage`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  deadeye_up: {
+    id: 'deadeye_up', name: 'Hawk Eye', max: 3, desc: 'Bigger long-range bonus.',
+    effect: (l) => `+${l*10}% longshot`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  ballistics: {
+    id: 'ballistics', name: 'Ballistics', max: 1, desc: 'Arrows fly faster.',
+    effect: () => `+40% arrow speed`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  reach: {
+    id: 'reach', name: 'Long Reach', max: 3, desc: 'Melee attacks reach further.',
+    effect: (l) => `+${l*6}% range`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  guard_up: {
+    id: 'guard_up', name: 'Guard Up', max: 3, desc: 'Blocking lets less damage through.',
+    effect: (l) => `-${l*25}% chip damage`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  perfect_guard: {
+    id: 'perfect_guard', name: 'Perfect Guard', max: 1, desc: 'Longer perfect-block window.',
+    effect: () => `+0.12s window`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  chain_master: {
+    id: 'chain_master', name: 'Chain Master', max: 1, desc: 'Two extra Evasion Chain stacks.',
+    effect: () => `+2 max stacks`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  snare_master: {
+    id: 'snare_master', name: 'Snare Master', max: 1, desc: 'Snares hold longer.',
+    effect: () => `+60% snare time`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  patient_counter: {
+    id: 'patient_counter', name: 'Patient Counter', max: 1, desc: 'Longer counterattack window.',
+    effect: () => `+60% window`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  evade_distance: {
+    id: 'evade_distance', name: 'Evade Distance', max: 3, desc: 'Dodge further.',
+    effect: (l) => `+${l*10}% distance`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
+  last_stand: {
+    id: 'last_stand', name: 'Last Stand', max: 1, desc: 'Survive one lethal hit per fight.',
+    effect: () => `Survive at 1 HP`,
+    mods: () => ({}), // applied in skillfx.ts
+  },
 };
 export const SKILL_ORDER: SkillId[] = [
   'attack_up', 'element_up', 'poison_up', 'paralysis_up', 'stagger_up', 'toxin_dmg',
   'evade_extender', 'health_boost', 'defense_up', 'counter_boost',
+  'critical_eye', 'critical_boost', 'opportunist', 'peak_performance', 'resentment', 'executioner', 'adrenaline', 'combo_rush', 'life_steal', 'quick_charge', 'charge_master', 'deadeye_up', 'ballistics', 'reach', 'guard_up', 'perfect_guard', 'chain_master', 'snare_master', 'patient_counter', 'evade_distance', 'last_stand',
 ];
 
 // ---------------------------------------------------------------- rarity + materials
@@ -308,7 +415,7 @@ export const ENEMIES: EnemyDef[] = [
     id: 'fangmaw', name: 'Fangmaw', title: 'Dire Wolf', family: 'beast',
     desc: 'Fast pack hunter. Circles you, then pounces or shreds with two-hit claw combos. Fragile.',
     color: 0x4a423b, glow: 0xff3a18, radius: 0.8,
-    maxHp: 100, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    maxHp: 1000, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
     thresholds: { poison: 70, paralysis: 110, stagger: 65 },
     elemMult: { fire: 1.5, water: 1, thunder: 0.7 },
     attacks: [{ id: 'snap', weight: 1 }, { id: 'pounce', weight: 1.4 }, { id: 'rend', weight: 1.1 }],
@@ -321,7 +428,7 @@ export const ENEMIES: EnemyDef[] = [
     id: 'stonehide', name: 'Stonehide', title: 'Granite Bear', family: 'beast',
     desc: 'A bear grown plates of granite. Slow and enormous: mauls, rears up to slam, and charges like a rockslide. Break its posture or drown it.',
     color: 0x5d554c, glow: 0xff6a20, radius: 1.05,
-    maxHp: 240, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    maxHp: 2400, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
     thresholds: { poison: 150, paralysis: 160, stagger: 230 },
     elemMult: { fire: 0.6, water: 1.5, thunder: 1 },
     attacks: [{ id: 'maul', weight: 1.2 }, { id: 'slam', weight: 1 }, { id: 'charge', weight: 1.3 }],
@@ -335,7 +442,7 @@ export const ENEMIES: EnemyDef[] = [
     id: 'venomtail', name: 'Venomtail', title: 'Giant Scorpion', family: 'insect',
     desc: 'Keeps its distance and strikes with a long tail lunge. Burrows, then erupts where you were standing.',
     color: 0x2c3a2a, glow: 0xb6ff3a, radius: 0.85,
-    maxHp: 150, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    maxHp: 1500, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
     thresholds: { poison: 220, paralysis: 85, stagger: 110 },
     elemMult: { fire: 1, water: 0.7, thunder: 1.5 },
     attacks: [{ id: 'pinch', weight: 1 }, { id: 'stinger', weight: 1.5 }, { id: 'burrow', weight: 1.1 }],
@@ -348,7 +455,7 @@ export const ENEMIES: EnemyDef[] = [
     id: 'sawclaw', name: 'Sawclaw', title: 'Razor Mantis', family: 'insect',
     desc: 'Bladed forelimbs and glassy wing cases. The fastest thing in the arena: it leaps, shears twice, and whirls its scythes if you hug its legs.',
     color: 0x52803d, glow: 0xd83a3a, radius: 0.7,
-    maxHp: 120, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    maxHp: 1200, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
     thresholds: { poison: 130, paralysis: 80, stagger: 150 },
     elemMult: { fire: 1, water: 0.65, thunder: 1.55 },
     attacks: [{ id: 'shear', weight: 1.2 }, { id: 'pounce', weight: 1 }, { id: 'whirl', weight: 0.9 }],
@@ -362,7 +469,7 @@ export const ENEMIES: EnemyDef[] = [
     id: 'cinderdrake', name: 'Cinderdrake', title: 'Ember Drake', family: 'drake',
     desc: 'Young wyvern with a furnace for a chest. Swoops in, sweeps with its tail, and spits burning globs where you were standing.',
     color: 0x8a3a24, glow: 0xff7a3c, radius: 0.95,
-    maxHp: 190, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    maxHp: 1900, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
     thresholds: { poison: 60, paralysis: 130, stagger: 200 },
     elemMult: { fire: 0.55, water: 1.6, thunder: 1 },
     attacks: [{ id: 'pounce', weight: 1.1 }, { id: 'sweep', weight: 1 }, { id: 'ember_spit', weight: 1.2 }],
@@ -375,7 +482,7 @@ export const ENEMIES: EnemyDef[] = [
     id: 'stormdrake', name: 'Stormdrake', title: 'Thunder Drake', family: 'drake',
     desc: 'Wiry wyvern, all sparks and spines. Faster and flimsier than its ember cousin; its arc bolts land where you were a blink ago.',
     color: 0x32405c, glow: 0xffe14a, radius: 0.9,
-    maxHp: 170, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
+    maxHp: 1700, speedMult: 1, damageMult: 1, windupMult: 1, rangeMult: 1,
     thresholds: { poison: 150, paralysis: 120, stagger: 90 },
     elemMult: { fire: 1.55, water: 1, thunder: 0.65 },
     attacks: [{ id: 'pounce', weight: 1.2 }, { id: 'sweep', weight: 1 }, { id: 'spark_spit', weight: 1.2 }],
@@ -723,55 +830,65 @@ const W = (
   fx: { element?: GearDef['element']; status?: GearDef['status'] }, cost: Record<PartId, number>
 ): GearDef => ({ id, slot: 'weapon', name, desc, wtype, damage, ...fx, cost });
 
+export const SKILL_POOLS: Record<MaterialSource, SkillId[]> = {
+  fangmaw: ['critical_eye', 'adrenaline', 'combo_rush', 'evade_extender', 'counter_boost', 'chain_master', 'attack_up', 'life_steal', 'critical_boost', 'evade_distance'],
+  stonehide: ['defense_up', 'health_boost', 'guard_up', 'perfect_guard', 'charge_master', 'quick_charge', 'stagger_up', 'opportunist', 'last_stand', 'resentment'],
+  venomtail: ['poison_up', 'toxin_dmg', 'life_steal', 'critical_eye', 'reach', 'snare_master', 'paralysis_up', 'combo_rush', 'opportunist', 'evade_extender'],
+  sawclaw: ['critical_boost', 'critical_eye', 'reach', 'patient_counter', 'counter_boost', 'adrenaline', 'paralysis_up', 'chain_master', 'executioner', 'snare_master'],
+  cinderdrake: ['element_up', 'charge_master', 'resentment', 'quick_charge', 'attack_up', 'executioner', 'health_boost', 'last_stand', 'peak_performance', 'defense_up'],
+  stormdrake: ['deadeye_up', 'ballistics', 'peak_performance', 'element_up', 'quick_charge', 'evade_distance', 'evade_extender', 'critical_eye', 'reach', 'patient_counter'],
+  shared: ['attack_up', 'health_boost', 'defense_up', 'evade_extender', 'counter_boost', 'critical_eye', 'peak_performance', 'guard_up', 'evade_distance', 'executioner'],
+};
+
 const RAW_GEAR: GearDef[] = [
   // ======== NO GEAR RARITY (see tests/balance.test.ts): plain / element weapons 10 dmg (+14 element); status weapons
   // 9 dmg + poison 30 / paralysis 28 / stagger 40. Armor and trinkets: 2 skill points. Every piece costs the same.
   // ======== SWORDS & SHIELDS (balanced duelist; hold to guard, parry into Riposte)
-  W('iron_blade', 'Iron Blade', 'Standard issue blade and buckler.', 'sword', 10, {}, {}),
-  W('venom_fang', 'Venom Fang', 'Bathed in scorpion venom.', 'sword', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 2, stinger_tip: 1 }),
-  W('storm_sabre', 'Storm Sabre', 'A core shard crackles inside the hilt.', 'sword', 9, { status: { type: 'paralysis', value: 28 } }, { core_shard: 1, granite_plate: 2, arcane_dust: 1 }),
-  W('flame_blade', 'Flame Blade', 'Quenched in wolf blood, burns anyway.', 'sword', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, alpha_claw: 1 }),
-  W('tide_saber', 'Tide Saber', 'Cold and fluid.', 'sword', 10, { element: { type: 'water', value: 14 } }, { arcane_dust: 2, beast_sinew: 2, iron_scrap: 2 }),
-  W('thunder_edge', 'Thunder Edge', 'Crackles on contact.', 'sword', 10, { element: { type: 'thunder', value: 14 } }, { core_shard: 2, granite_plate: 2, beast_sinew: 1 }),
-  W('deathstalker_blade', 'Deathstalker Blade', 'A deathstalker sting for an edge.', 'sword', 9, { status: { type: 'poison', value: 30 } }, { deathstalker_stinger: 1, obsidian_carapace: 2, venom_sac: 4 }),
-  W('tempest_blade', 'Tempest Blade', 'A Stormdrake fang set in brass.', 'sword', 10, { element: { type: 'thunder', value: 14 } }, { fulgur_spine: 1, arc_fang: 2, storm_scale: 3 }),
+  W('iron_blade', 'Iron Blade', 'Standard issue blade and buckler.', 'sword', 100, {}, {}),
+  W('venom_fang', 'Venom Fang', 'Bathed in scorpion venom.', 'sword', 90, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 2, stinger_tip: 1 }),
+  W('storm_sabre', 'Storm Sabre', 'A core shard crackles inside the hilt.', 'sword', 90, { status: { type: 'paralysis', value: 28 } }, { core_shard: 1, granite_plate: 2, arcane_dust: 1 }),
+  W('flame_blade', 'Flame Blade', 'Quenched in wolf blood, burns anyway.', 'sword', 100, { element: { type: 'fire', value: 140 } }, { sharp_fang: 2, wolf_pelt: 2, alpha_claw: 1 }),
+  W('tide_saber', 'Tide Saber', 'Cold and fluid.', 'sword', 100, { element: { type: 'water', value: 140 } }, { arcane_dust: 2, beast_sinew: 2, iron_scrap: 2 }),
+  W('thunder_edge', 'Thunder Edge', 'Crackles on contact.', 'sword', 100, { element: { type: 'thunder', value: 140 } }, { core_shard: 2, granite_plate: 2, beast_sinew: 1 }),
+  W('deathstalker_blade', 'Deathstalker Blade', 'A deathstalker sting for an edge.', 'sword', 90, { status: { type: 'poison', value: 30 } }, { deathstalker_stinger: 1, obsidian_carapace: 2, venom_sac: 4 }),
+  W('tempest_blade', 'Tempest Blade', 'A Stormdrake fang set in brass.', 'sword', 100, { element: { type: 'thunder', value: 140 } }, { fulgur_spine: 1, arc_fang: 2, storm_scale: 3 }),
 
   // ======== DAGGERS (fast 4-hit combo, short reach)
-  W('hunter_daggers', "Hunter's Daggers", 'Light twin blades. Fast and plain.', 'dagger', 10, {}, { wolf_pelt: 3, iron_scrap: 2 }),
-  W('viper_fangs', 'Viper Fangs', 'Every cut leaves venom behind.', 'dagger', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 2, sharp_fang: 2, stinger_tip: 1 }),
-  W('ember_claws', 'Ember Claws', 'Glowing alpha claws, lashed to the grip.', 'dagger', 10, { element: { type: 'fire', value: 14 } }, { alpha_claw: 2, sharp_fang: 3, wolf_pelt: 2 }),
-  W('moonfang_daggers', 'Moonfang Daggers', 'Lightning dances along the edge.', 'dagger', 10, { element: { type: 'thunder', value: 14 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
-  W('sawclaw_fangs', 'Sawclaw Fangs', 'Mantis scythes ground to twin daggers.', 'dagger', 9, { status: { type: 'paralysis', value: 28 } }, { razor_limb: 2, serrated_chitin: 3, wing_case: 1 }),
+  W('hunter_daggers', "Hunter's Daggers", 'Light twin blades. Fast and plain.', 'dagger', 100, {}, { wolf_pelt: 3, iron_scrap: 2 }),
+  W('viper_fangs', 'Viper Fangs', 'Every cut leaves venom behind.', 'dagger', 90, { status: { type: 'poison', value: 30 } }, { venom_sac: 2, sharp_fang: 2, stinger_tip: 1 }),
+  W('ember_claws', 'Ember Claws', 'Glowing alpha claws, lashed to the grip.', 'dagger', 100, { element: { type: 'fire', value: 140 } }, { alpha_claw: 2, sharp_fang: 3, wolf_pelt: 2 }),
+  W('moonfang_daggers', 'Moonfang Daggers', 'Lightning dances along the edge.', 'dagger', 100, { element: { type: 'thunder', value: 140 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
+  W('sawclaw_fangs', 'Sawclaw Fangs', 'Mantis scythes ground to twin daggers.', 'dagger', 90, { status: { type: 'paralysis', value: 28 } }, { razor_limb: 2, serrated_chitin: 3, wing_case: 1 }),
 
   // ======== GREAT SWORDS (slow, tap = swing, hold = charge)
-  W('ironbound_greatsword', 'Ironbound Greatsword', 'Slab of iron on a long grip.', 'greatsword', 10, {}, { rubble_chunk: 4, iron_scrap: 3, granite_plate: 1 }),
-  W('granite_crusher', 'Granite Crusher', 'Crushing weight. Breaks posture.', 'greatsword', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, core_shard: 2, rubble_chunk: 4 }),
-  W('cinderbreaker', 'Cinderbreaker', 'Forged around a drake crest.', 'greatsword', 10, { element: { type: 'fire', value: 14 } }, { molten_crown: 1, flame_gland: 2, ash_scale: 4 }),
-  W('magma_greatsword', 'Magma Greatsword', 'Still molten at the core.', 'greatsword', 10, { element: { type: 'fire', value: 14 } }, { magma_heart: 1, core_shard: 2, granite_plate: 3 }),
-  W('tidebreaker', 'Tidebreaker', 'Heavy as a wave.', 'greatsword', 10, { element: { type: 'water', value: 14 } }, { arcane_dust: 3, wyrm_scale: 1, granite_plate: 3 }),
+  W('ironbound_greatsword', 'Ironbound Greatsword', 'Slab of iron on a long grip.', 'greatsword', 100, {}, { rubble_chunk: 4, iron_scrap: 3, granite_plate: 1 }),
+  W('granite_crusher', 'Granite Crusher', 'Crushing weight. Breaks posture.', 'greatsword', 90, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, core_shard: 2, rubble_chunk: 4 }),
+  W('cinderbreaker', 'Cinderbreaker', 'Forged around a drake crest.', 'greatsword', 100, { element: { type: 'fire', value: 140 } }, { molten_crown: 1, flame_gland: 2, ash_scale: 4 }),
+  W('magma_greatsword', 'Magma Greatsword', 'Still molten at the core.', 'greatsword', 100, { element: { type: 'fire', value: 140 } }, { magma_heart: 1, core_shard: 2, granite_plate: 3 }),
+  W('tidebreaker', 'Tidebreaker', 'Heavy as a wave.', 'greatsword', 100, { element: { type: 'water', value: 140 } }, { arcane_dust: 3, wyrm_scale: 1, granite_plate: 3 }),
 
   // ======== SPEARS (long reach, one precise poke; perfect dodges become Counter-Thrusts)
-  W('sentinel_pike', 'Sentinel Pike', 'Honest wall pike. Poke from safety.', 'spear', 10, {}, { iron_scrap: 3, beast_sinew: 2 }),
-  W('venom_barb', 'Venom Barb', 'A scorpion stinger lashed to a haft.', 'spear', 9, { status: { type: 'poison', value: 30 } }, { stinger_tip: 2, venom_sac: 3, chitin_scrap: 2 }),
-  W('storm_lance', 'Storm Lance', 'A core shard crackles down its shaft.', 'spear', 9, { status: { type: 'paralysis', value: 28 } }, { core_shard: 2, granite_plate: 2, rubble_chunk: 3 }),
-  W('ember_pike', 'Ember Pike', 'Its leaf-shaped head never cools.', 'spear', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, alpha_claw: 1 }),
-  W('tide_pike', 'Tide Pike', 'Water runs along the fuller.', 'spear', 10, { element: { type: 'water', value: 14 } }, { arcane_dust: 2, beast_sinew: 2, iron_scrap: 2 }),
-  W('stormcutter', 'Stormcutter', 'Cuts the air with every thrust.', 'spear', 10, { element: { type: 'thunder', value: 14 } }, { arc_fang: 2, storm_scale: 3, serrated_chitin: 2 }),
+  W('sentinel_pike', 'Sentinel Pike', 'Honest wall pike. Poke from safety.', 'spear', 100, {}, { iron_scrap: 3, beast_sinew: 2 }),
+  W('venom_barb', 'Venom Barb', 'A scorpion stinger lashed to a haft.', 'spear', 90, { status: { type: 'poison', value: 30 } }, { stinger_tip: 2, venom_sac: 3, chitin_scrap: 2 }),
+  W('storm_lance', 'Storm Lance', 'A core shard crackles down its shaft.', 'spear', 90, { status: { type: 'paralysis', value: 28 } }, { core_shard: 2, granite_plate: 2, rubble_chunk: 3 }),
+  W('ember_pike', 'Ember Pike', 'Its leaf-shaped head never cools.', 'spear', 100, { element: { type: 'fire', value: 140 } }, { sharp_fang: 2, wolf_pelt: 2, alpha_claw: 1 }),
+  W('tide_pike', 'Tide Pike', 'Water runs along the fuller.', 'spear', 100, { element: { type: 'water', value: 140 } }, { arcane_dust: 2, beast_sinew: 2, iron_scrap: 2 }),
+  W('stormcutter', 'Stormcutter', 'Cuts the air with every thrust.', 'spear', 100, { element: { type: 'thunder', value: 140 } }, { arc_fang: 2, storm_scale: 3, serrated_chitin: 2 }),
 
   // ======== CHAIN WHIPS (4.4m lash; every third hit snares the monster's legs)
-  W('coil_snapper', 'Coil Snapper', 'Plain braided lash with a steel barb.', 'whip', 10, {}, { beast_sinew: 3, iron_scrap: 2 }),
-  W('fanglash', 'Fanglash', 'Wolf fangs sewn along the lash.', 'whip', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 3, wolf_pelt: 3, alpha_claw: 1 }),
-  W('scorpion_cord', 'Scorpion Cord', 'Drips venom from the sac in the grip.', 'whip', 9, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 3, stinger_tip: 1 }),
-  W('stonebreaker', 'Stonebreaker', 'A granite fist on a chain. Trips anything.', 'whip', 9, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, rubble_chunk: 3, core_shard: 2 }),
-  W('thunderlash', 'Thunderlash', 'Storm lash. The crack echoes for miles.', 'whip', 10, { element: { type: 'thunder', value: 14 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
-  W('tide_lash', 'Tide Lash', 'Wet, heavy, endless.', 'whip', 10, { element: { type: 'water', value: 14 } }, { wyrm_scale: 1, arcane_dust: 2, beast_sinew: 3 }),
+  W('coil_snapper', 'Coil Snapper', 'Plain braided lash with a steel barb.', 'whip', 100, {}, { beast_sinew: 3, iron_scrap: 2 }),
+  W('fanglash', 'Fanglash', 'Wolf fangs sewn along the lash.', 'whip', 100, { element: { type: 'fire', value: 140 } }, { sharp_fang: 3, wolf_pelt: 3, alpha_claw: 1 }),
+  W('scorpion_cord', 'Scorpion Cord', 'Drips venom from the sac in the grip.', 'whip', 90, { status: { type: 'poison', value: 30 } }, { venom_sac: 3, chitin_scrap: 3, stinger_tip: 1 }),
+  W('stonebreaker', 'Stonebreaker', 'A granite fist on a chain. Trips anything.', 'whip', 90, { status: { type: 'stagger', value: 40 } }, { granite_plate: 4, rubble_chunk: 3, core_shard: 2 }),
+  W('thunderlash', 'Thunderlash', 'Storm lash. The crack echoes for miles.', 'whip', 100, { element: { type: 'thunder', value: 140 } }, { moonfang_crystal: 1, packlord_mane: 2, alpha_claw: 3 }),
+  W('tide_lash', 'Tide Lash', 'Wet, heavy, endless.', 'whip', 100, { element: { type: 'water', value: 140 } }, { wyrm_scale: 1, arcane_dust: 2, beast_sinew: 3 }),
 
   // ======== LONGBOWS (ranged; tap = quick shot, hold = draw, Deadeye rewards distance)
-  W('hunters_bow', "Hunter's Bow", 'Honest yew. Snap shots all day.', 'bow', 10, {}, { wolf_pelt: 3, beast_sinew: 2, iron_scrap: 1 }),
-  W('ember_bow', 'Ember Bow', 'Limbs of charred heartwood.', 'bow', 10, { element: { type: 'fire', value: 14 } }, { sharp_fang: 2, wolf_pelt: 2, arcane_dust: 2 }),
-  W('storm_bow', 'Storm Bow', 'A core shard powers every shot.', 'bow', 10, { element: { type: 'thunder', value: 14 } }, { magma_heart: 1, core_shard: 3, granite_plate: 3 }),
-  W('stingbow', 'Stingbow', 'Paralysis venom on every arrowhead.', 'bow', 9, { status: { type: 'paralysis', value: 28 } }, { venom_sac: 4, chitin_scrap: 3, stinger_tip: 2 }),
-  W('mist_bow', 'Mist Bow', 'Arrows leave a fading fog.', 'bow', 10, { element: { type: 'water', value: 14 } }, { wing_case: 2, arcane_dust: 2, beast_sinew: 2 }),
+  W('hunters_bow', "Hunter's Bow", 'Honest yew. Snap shots all day.', 'bow', 100, {}, { wolf_pelt: 3, beast_sinew: 2, iron_scrap: 1 }),
+  W('ember_bow', 'Ember Bow', 'Limbs of charred heartwood.', 'bow', 100, { element: { type: 'fire', value: 140 } }, { sharp_fang: 2, wolf_pelt: 2, arcane_dust: 2 }),
+  W('storm_bow', 'Storm Bow', 'A core shard powers every shot.', 'bow', 100, { element: { type: 'thunder', value: 140 } }, { magma_heart: 1, core_shard: 3, granite_plate: 3 }),
+  W('stingbow', 'Stingbow', 'Paralysis venom on every arrowhead.', 'bow', 90, { status: { type: 'paralysis', value: 28 } }, { venom_sac: 4, chitin_scrap: 3, stinger_tip: 2 }),
+  W('mist_bow', 'Mist Bow', 'Arrows leave a fading fog.', 'bow', 100, { element: { type: 'water', value: 140 } }, { wing_case: 2, arcane_dust: 2, beast_sinew: 2 }),
 
   // ======== ARMOR (skills only)
   ...armor,
@@ -795,6 +912,16 @@ function evenSkills(skills: SkillPoints): SkillPoints {
 }
 
 /** Same price: 4 common + 2 uncommon from the monster the piece belongs to. */
+function sourceOf(cost: Record<PartId, number>): MaterialSource {
+  return PARTS[Object.keys(evenCost(cost))[0]].source;
+}
+
+function armorSkills(g: GearDef): SkillPoints {
+  const i = armorSlots.findIndex((s) => s.slot === g.slot);
+  const pool = SKILL_POOLS[sourceOf(g.cost)];
+  return { [pool[(i * 2) % 10]]: 1, [pool[(i * 2 + 1) % 10]]: 1 };
+}
+
 function evenCost(cost: Record<PartId, number>): Record<PartId, number> {
   if (!Object.keys(cost).length) return cost; // starter
   const count: Partial<Record<MaterialSource, number>> = {};
@@ -808,7 +935,7 @@ function evenCost(cost: Record<PartId, number>): Record<PartId, number> {
 
 export const GEAR: GearDef[] = RAW_GEAR.map((g) => ({
   ...g,
-  ...(g.skills ? { skills: evenSkills(g.skills) } : {}),
+  ...(g.skills ? { skills: g.slot === 'trinket' ? evenSkills(g.skills) : armorSkills(g) } : {}),
   cost: evenCost(g.cost),
 }));
 

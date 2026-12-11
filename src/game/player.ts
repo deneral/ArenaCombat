@@ -1,3 +1,4 @@
+import type { SkillId } from './data';
 /**
  * Player: pure white capsule. Controls: LMB attack, WASD directional dodge.
  * Dodge = startup (no i-frames) -> active (invulnerable) -> recovery.
@@ -85,6 +86,8 @@ export class Player {
 
   // gear-derived stats (set by Game from the equipped loadout)
   iframeBonus = 0;
+  /** Skill levels from gear (empty = none). */
+  skills: Partial<Record<SkillId, number>> = {};
 
   // dodge state
   dodgePhase: DodgePhase = 'none';
@@ -110,7 +113,7 @@ export class Player {
   chargeLevel = -1; // -1 = not yet charged
   /** Ranged aim heading; null = face the enemy. */
   aimYaw: number | null = null;
-  private releaseMode: 'step' | 'charged' = 'step';
+  releaseMode: 'step' | 'charged' = 'step';
 
   // input buffers (real-time expiry, consumed by state machine)
   private bufferedDodge: { key: DodgeInput; expires: number } | null = null;
@@ -376,7 +379,7 @@ export class Player {
     const m = this.weaponClass.mechanic;
     const midChain = this.attackPhase !== 'none' || this.comboT > 0;
     if (m.kind === 'chain' && midChain && this.releaseMode === 'step') {
-      this.chainStacks = Math.min(m.maxStacks, this.chainStacks + 1);
+      this.chainStacks = Math.min(m.maxStacks + 2 * (this.skills.chain_master ?? 0), this.chainStacks + 1);
     }
     // the shield drops the instant a dodge starts
     if (this.guardPhase === 'guarding') this.endGuard();
@@ -432,7 +435,7 @@ export class Player {
   private beginCharge(): void {
     this.attackPhase = 'charge';
     this.attackPhaseT = 0;
-    this.chargeT = this.holdT; // time already held counts toward the charge
+    this.chargeT = this.holdT * this.chargeSpeed; // time already held counts toward the charge
     this.chargeLevel = -1;
     this.bufferedAttack = 0;
   }
@@ -491,6 +494,7 @@ export class Player {
       return;
     }
     // out of reach? dash in first
+    if (!this.weaponClass.ranged) this.currentHit.range *= 1 + 0.06 * (this.skills.reach ?? 0);
     const reach = this.currentHit.range - CONFIG.player.approach.stopMargin;
     this.attackPhase = this.gapAt(this.pos.x, this.pos.z).gap > reach ? 'approach' : 'windup';
   }
@@ -532,7 +536,7 @@ export class Player {
   perfectDodged(): void {
     const m = this.weaponClass.mechanic;
     if (m.kind === 'chain') {
-      this.chainStacks = Math.min(m.maxStacks, this.chainStacks + 1);
+      this.chainStacks = Math.min(m.maxStacks + 2 * (this.skills.chain_master ?? 0), this.chainStacks + 1);
     }
   }
 
@@ -564,7 +568,7 @@ export class Player {
       return {
         kind: 'chain', name: m.name, hits: Math.min(W.steps.length, hits), steps: W.steps.length,
         window: this.comboT > 0 ? Math.min(1, this.comboT / (W.comboWindow + 0.3)) : 0,
-        stacks: this.chainStacks, maxStacks: m.maxStacks, bonus: m.perStack * this.chainStacks, live,
+        stacks: this.chainStacks, maxStacks: m.maxStacks + 2 * (this.skills.chain_master ?? 0), bonus: m.perStack * this.chainStacks, live,
       };
     }
     if (m.kind === 'temper') {
@@ -692,7 +696,7 @@ export class Player {
     if (wasInvuln !== this.invulnerable) this.events.onInvulnChange(this.invulnerable);
 
     // movement along the dodge trajectory
-    const speed = dodgeSpeedAt(this.dodgePhase === 'startup' ? 'startup' : this.dodgePhase === 'active' ? 'active' : 'recovery', this.dodgePhaseT, D);
+    const speed = dodgeSpeedAt(this.dodgePhase === 'startup' ? 'startup' : this.dodgePhase === 'active' ? 'active' : 'recovery', this.dodgePhaseT, { ...D, distance: D.distance * (1 + 0.1 * (this.skills.evade_distance ?? 0)) });
     this.pos.addScaledVector(this.dodgeDir, speed * dt);
   }
 
@@ -722,7 +726,7 @@ export class Player {
       case 'charge': {
         const lv = W.charge!.levels;
         const before = this.chargeLevel;
-        this.chargeT = Math.min(this.chargeT + dt, lv[lv.length - 1].time + 0.4);
+        this.chargeT = Math.min(this.chargeT + dt * this.chargeSpeed, lv[lv.length - 1].time + 0.4);
         lv.forEach((l, i) => { if (this.chargeT >= l.time) this.chargeLevel = i; });
         if (this.chargeLevel !== before) {
           this.anim.pulse();
@@ -942,6 +946,10 @@ export class Player {
     this.endGuard();
     if (this.attackPhase === 'charge' || this.attackPhase === 'approach') this.cancelAttack();
     this.pressed = false;
+  }
+
+  private get chargeSpeed(): number {
+    return 1 + 0.12 * (this.skills.quick_charge ?? 0);
   }
 
   /** Apply gear: max HP and dodge i-frame bonus. */
